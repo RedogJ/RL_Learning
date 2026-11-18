@@ -9,7 +9,7 @@ if os.environ.get('WARP_CACHE_PATH'):
 
 from go2_mujoco_mimic.warp_env import EnvCfg, WarpGo2Env, warp_stream_ordered
 from .anchor import canonical_goal, world_goal
-from .config import reward_config
+from .config import DEFAULT_MAX_XY_ERROR, reward_config
 from .task import AnchorTask
 
 ACTION_MAPPING = 'standing_center_full_range_v1'
@@ -31,12 +31,12 @@ def make_config(num_envs=64, seconds=5.5):
 
 
 class AnchorEnv(WarpGo2Env):
-    def __init__(self, cfg, motion):
+    def __init__(self, cfg, motion, max_xy_error=DEFAULT_MAX_XY_ERROR):
         self.world_tracking = json.loads(Path(motion).with_name('clip.json').read_text()).get('tracking') == 'world_anchor'
         super().__init__(cfg, motion)
         if abs(self.ref.fps-cfg.control_hz) > 1e-5:
             raise ValueError('Prepare the reference at 50 Hz to match the control clock')
-        self.task = AnchorTask(cfg.task, self.world_tracking)
+        self.task = AnchorTask(cfg.task, self.world_tracking, max_xy_error)
         # Fixed full-range mapping keeps the physical WM action semantics
         # independent of reference phase. No hidden reference-dependent PD offset.
         self.action_scales = torch.maximum(self.joint_limits[:, 1]-self.default_q,

@@ -1,12 +1,24 @@
 import torch
 from go2_mujoco_mimic.tasks.mimic.task import MimicTask
+from .config import DEFAULT_MAX_XY_ERROR
 from .anchor import features, reanchor
 
 
 class AnchorTask(MimicTask):
-    def __init__(self, cfg, world_tracking=False):
+    def __init__(self, cfg, world_tracking=False, max_xy_error=DEFAULT_MAX_XY_ERROR):
         super().__init__(cfg)
         self.world_tracking = world_tracking
+        self.max_xy_error = max_xy_error
+
+    def xy_error_margin(self, position, reference):
+        delta = position[:, :2] - reference[:, :2]
+        return torch.linalg.vector_norm(delta, dim=-1) - self.max_xy_error
+
+    def terminated(self, root_position, root_quat, ref_position, ref_quat):
+        failed = super().terminated(root_position, root_quat, ref_position, ref_quat)
+        if self.world_tracking and self.cfg.terminate_on_tracking_error:
+            failed = failed | (self.xy_error_margin(root_position, ref_position) > 0)
+        return failed
 
     def reward(self, actual, reference, action, previous_action, joint_pos, limits, dt, **kwargs):
         if self.world_tracking:

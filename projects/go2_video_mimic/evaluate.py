@@ -16,7 +16,7 @@ from go2_mujoco_mimic.warp_env import Reference
 from go2_mujoco_mimic.tasks.mimic.networks import MotionPolicy
 from go2_mujoco_mimic.tasks.mimic.rewards import rotation_vector
 from .anchor import yaw_quat, features
-from .config import PROJECT, MOTION
+from .config import DEFAULT_MAX_XY_ERROR, PROJECT, MOTION
 from .environment import AnchorEnv, make_config, ACTION_MAPPING
 from .train import FORMAT, sha, reference_transition
 
@@ -141,7 +141,7 @@ def main():
     cfg.task.random_reference_start = args.random_start
     cfg.task.observation_noise = False
     torch.manual_seed(args.seed)
-    env = AnchorEnv(cfg, motion); env.enable_cuda_graph()
+    env = AnchorEnv(cfg, motion, ck['train'].get('max_xy_error', DEFAULT_MAX_XY_ERROR)); env.enable_cuda_graph()
     actor = MotionPolicy(hidden=ck['train']['actor_hidden']).to(env.device).eval()
     actor.load_state_dict(ck['actor'])
     live = torch.ones(args.num_envs, device=env.device, dtype=torch.bool)

@@ -60,7 +60,11 @@ def soft_failure(env, state, frame):
     body, _ = env.kinematics(state)
     knee = body[:, [3, 7, 11, 15], 2].amin(-1)
     contact = torch.sigmoid(100*(.025-knee))
-    return 1-(1-a)*(1-b)*(1-contact)
+    survival = (1-a)*(1-b)*(1-contact)
+    if env.task.world_tracking and env.cfg.task.terminate_on_tracking_error:
+        margin = env.task.xy_error_margin(state, ref['pos'])
+        survival = survival * torch.sigmoid(-60 * margin)
+    return 1-survival
 
 
 def optimize(optimizer, loss, parameters):
@@ -218,6 +222,8 @@ def main():
     cfg = TrainCfg(**checkpoint['train']) if checkpoint else TrainCfg()
     for name in asdict(cfg):
         if getattr(args, name, None) is not None: setattr(cfg, name, getattr(args, name))
+    if not math.isfinite(cfg.max_xy_error) or cfg.max_xy_error <= 0:
+        p.error("--max-xy-error must be finite and positive")
     if min(cfg.num_envs, cfg.cycles, cfg.collect_steps, cfg.wm_batch, cfg.wm_updates,
            cfg.window, cfg.actor_batch, cfg.horizon, cfg.wm_width, cfg.save_interval,
            cfg.critic_epochs, cfg.critic_minibatches) < 1 or cfg.num_envs < 4:
@@ -237,7 +243,7 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
     metadata = json.loads(motion.with_name('clip.json').read_text())
     env_cfg = make_config(cfg.num_envs, metadata['duration_s']+.02)
-    env = AnchorEnv(env_cfg, motion)
+    env = AnchorEnv(env_cfg, motion, cfg.max_xy_error)
     env.enable_cuda_graph()
     actor = MotionPolicy(hidden=cfg.actor_hidden).to(env.device)
     model = Dynamics(width=cfg.wm_width).to(env.device)

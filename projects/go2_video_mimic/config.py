@@ -9,8 +9,12 @@ DEFAULT_SOURCE = PROJECT / 'data/source/side_run_megasam_3x_go2.pkl'
 MOTION = PROJECT / 'data/side_run_megasam_world_3x/motion.npy'
 
 
+DEFAULT_MAX_XY_ERROR = 0.20  # m，世界轨迹机身锚点的水平距离阈值
+
+
 @dataclass
 class TrainCfg:
+    max_xy_error: float = DEFAULT_MAX_XY_ERROR
     num_envs: int = 64
     cycles: int = 100
     collect_steps: int = 32

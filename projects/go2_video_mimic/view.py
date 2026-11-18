@@ -53,9 +53,8 @@ def main():
     from go2_mujoco_mimic.environment import Go2Environment
     from go2_mujoco_mimic.play_policy import load_config, update_ghost
     from go2_mujoco_mimic.tasks.mimic.networks import MotionPolicy
-    from go2_mujoco_mimic.tasks.mimic.rewards import quat_mul
-    from .anchor import yaw_quat
-    from .config import PROJECT
+    from .evaluate import display_reference
+    from .config import DEFAULT_MAX_XY_ERROR, PROJECT
     from .environment import AnchorEnv, ACTION_MAPPING
     from .train import FORMAT
 
@@ -74,7 +73,7 @@ def main():
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     torch.set_num_threads(4)
-    env = AnchorEnv(cfg, motion)
+    env = AnchorEnv(cfg, motion, checkpoint['train'].get('max_xy_error', DEFAULT_MAX_XY_ERROR))
     env.enable_cuda_graph()
     actor = MotionPolicy(hidden=checkpoint['train']['actor_hidden']).to(env.device).eval()
     actor.load_state_dict(checkpoint['actor'])
@@ -100,12 +99,7 @@ def main():
             cpu.data.qpos[:] = env.qpos[0].cpu().numpy()
             cpu.data.qvel[:] = env.qvel[0].cpu().numpy()
             mujoco.mj_forward(cpu.model, cpu.data)
-        ref = env.ref.sample(env.frame[:1])
-        ghost.qpos[:] = cpu.data.qpos
-        ghost.qpos[:2] = cpu.data.qpos[:2]
-        ghost.qpos[2] = float(ref['pos'][0, 2])
-        ghost.qpos[3:7] = quat_mul(yaw_quat(env.qpos[:1, 3:7]), ref['quat'])[0].cpu().numpy()
-        ghost.qpos[cpu.qpos_ids] = ref['joints'][0].cpu().numpy()
+        ghost.qpos[:] = display_reference(env)
         mujoco.mj_forward(cpu.model, ghost)
         update_ghost(viewer, cpu, ghost, ghost_opt, offset)
         viewer.sync()

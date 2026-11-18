@@ -1,0 +1,28 @@
+{
+  "format": "go2_anchor_video_v1",
+  "fps": 50.0,
+  "frames": 365,
+  "duration_s": 7.28,
+  "cyclic": false,
+  "playback_speed": 3.0,
+  "retime_factor": 1.0,
+  "source_playback_speed": 3.0,
+  "camera_compensation": "MegaSaM",
+  "tracking": "world_anchor",
+  "reference_id": "side_run_megasam_world_3x_five_cycles",
+  "speed_status": "user_selected_normal_speed",
+  "speed_note": "User selected 3x normal speed; MegaSaM PKL already has this timing. No additional retiming.",
+  "source": "../side_run_megasam_world_3x/motion.npy",
+  "source_sha256": "4ad26a05a9f40ba5dd918202afc40b6f4f17e5b723824d3a9a2f7b727015e7d6",
+  "joint_order": "FL FR RL RR, each hip/thigh/calf",
+  "quaternion": "wxyz",
+  "notes": [
+    "Finite five-cycle world-space reference from the approved preview. Joint angles, height and tilt blend toward the next cycle over the last eight frame intervals. World XY and yaw accumulate."
+  ],
+  "cycles": 5,
+  "source_frame_interval": [
+    17,
+    90
+  ],
+  "blend_frames": 8
+}
