@@ -17,7 +17,7 @@ case "$project" in
     -h|--help)
         printf '%s\n' \
             '用法：bash run.sh <工程> [运行方式] [参数]' \
-            '  video-mimic        Go2 视频 anchor 模仿：doctor/prepare/check/train/evaluate/reference' \
+            '  video-mimic        Go2 视频 anchor 模仿：doctor/prepare/check/train/evaluate/play/view/reference' \
             '  middle             Middle 四足：PD 仿真；train/play/evaluate 为 SuperMimic' \
             '  supermimic         Go2 MuJoCo Warp：train-state、play、reference、evaluate-state' \
             '  go2                Go2 主工程：view（默认）、train、play' \

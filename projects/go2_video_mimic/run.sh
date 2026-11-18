@@ -5,8 +5,11 @@ project="$repo_dir/projects/go2_video_mimic"
 mode="${1:-train}"
 [[ $# == 0 ]] || shift
 if [[ "$mode" == --help || "$mode" == -h ]]; then
-    echo 'Usage: bash run.sh video-mimic doctor|prepare|timing|check|train|evaluate|play|reference [args]'
+    echo 'Usage: bash run.sh video-mimic doctor|prepare|timing|check|train|evaluate|play|view|reference [args]'
     exit 0
+fi
+if [[ "$mode" == play || "$mode" == view ]]; then
+    exec bash "$project/run_view.sh" "$@"
 fi
 image="${SUPERMIMIC_IMAGE:-isaaclab-base:local}"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
@@ -22,9 +25,9 @@ case "$mode" in
     train) module=go2_video_mimic.train ;;
     prepare) module=go2_video_mimic.prepare ;;
     timing) module=go2_video_mimic.timing ;;
-    evaluate|play|reference) module=go2_video_mimic.evaluate ;;
+    evaluate|reference) module=go2_video_mimic.evaluate ;;
     check) module=unittest ;;
-    *) echo 'Usage: run.sh doctor|prepare|timing|check|train|evaluate|play|reference [args]' >&2; exit 2 ;;
+    *) echo 'Usage: run.sh video-mimic doctor|prepare|timing|check|train|evaluate|play|view|reference [args]' >&2; exit 2 ;;
 esac
 mkdir -p "$project/logs" "$project/videos" "$project/.cache/home" "$project/.cache/warp"
 args=("$@")
