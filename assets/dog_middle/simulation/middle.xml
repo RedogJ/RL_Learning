@@ -190,20 +190,20 @@
     </body>
   </worldbody>
   <actuator>
-    <motor name="FL_UP_joint1_motor" joint="FL_UP_joint1" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="FL_UP_joint2_motor" joint="FL_UP_joint2" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="FL_LOW_joint_motor" joint="FL_LOW_joint" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="FR_UP_joint1_motor" joint="FR_UP_joint1" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="FR_UP_joint2_motor" joint="FR_UP_joint2" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="FR_LOW_joint_motor" joint="FR_LOW_joint" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="RL_UP_joint1_motor" joint="RL_UP_joint1" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="RL_UP_joint2_motor" joint="RL_UP_joint2" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="RL_LOW_joint_motor" joint="RL_LOW_joint" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="RR_UP_joint1_motor" joint="RR_UP_joint1" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="RR_UP_joint2_motor" joint="RR_UP_joint2" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
-    <motor name="RR_LOW_joint_motor" joint="RR_LOW_joint" gear="1" ctrllimited="true" ctrlrange="-20.0 20.0" />
+    <motor name="FL_UP_joint1_motor" joint="FL_UP_joint1" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="FL_UP_joint2_motor" joint="FL_UP_joint2" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="FL_LOW_joint_motor" joint="FL_LOW_joint" gear="1" ctrllimited="true" ctrlrange="-2.5 2.5" />
+    <motor name="FR_UP_joint1_motor" joint="FR_UP_joint1" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="FR_UP_joint2_motor" joint="FR_UP_joint2" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="FR_LOW_joint_motor" joint="FR_LOW_joint" gear="1" ctrllimited="true" ctrlrange="-2.5 2.5" />
+    <motor name="RL_UP_joint1_motor" joint="RL_UP_joint1" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="RL_UP_joint2_motor" joint="RL_UP_joint2" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="RL_LOW_joint_motor" joint="RL_LOW_joint" gear="1" ctrllimited="true" ctrlrange="-2.5 2.5" />
+    <motor name="RR_UP_joint1_motor" joint="RR_UP_joint1" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="RR_UP_joint2_motor" joint="RR_UP_joint2" gear="1" ctrllimited="true" ctrlrange="-12 12" />
+    <motor name="RR_LOW_joint_motor" joint="RR_LOW_joint" gear="1" ctrllimited="true" ctrlrange="-2.5 2.5" />
   </actuator>
   <keyframe>
-    <key name="stand" qpos="0 0 0.283006493512 1 0 0 0 -0.106006650575 -0.656343147688 0.995455813649 0.111686534658 0.0754587031562 0.390726991035 0.160237982254 -0.206834138878 -0.276442613405 -0.164537205987 0.0905448408008 0.446015496881" qvel="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" ctrl="0 0 0 0 0 0 0 0 0 0 0 0" />
+    <key name="stand" qpos="0 0 0.283006493533 1 0 0 0 -0.106006650577 -0.656343147682 0.995455813635 0.11168653471 0.0754587051266 0.390726986826 0.160237982783 -0.206834139257 -0.276442613087 -0.164537205986 0.090544840805 0.446015496874" qvel="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" ctrl="0 0 0 0 0 0 0 0 0 0 0 0" />
   </keyframe>
 </mujoco>

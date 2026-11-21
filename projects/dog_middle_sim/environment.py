@@ -29,7 +29,7 @@ class Environment:
                                    device=self.device,dtype=torch.float32)
         self.ctrl_limits = torch.tensor(self.model.actuator_ctrlrange,device=self.device,dtype=torch.float32)
         # 固定仿真上下文；后续增加随机化时必须同步写入逐环境实际参数。
-        self.context = torch.tensor([0.8,cfg.kp/40,cfg.kd,20/20],device=self.device)
+        self.context = torch.tensor([0.8,cfg.kp/40,cfg.kd,1.0],device=self.device)
         self.history = torch.zeros(cfg.num_envs,cfg.history,42,device=self.device)
         self.last_action = torch.zeros(cfg.num_envs,12,device=self.device)
         self.steps = torch.zeros(cfg.num_envs,device=self.device,dtype=torch.long)
@@ -55,6 +55,7 @@ class Environment:
             self.qpos,self.qvel,self.ctrl = (wp.to_torch(getattr(self.data,k)) for k in ('qpos','qvel','ctrl'))
             self.target = torch.empty(cfg.num_envs,12,device=self.device)
             self.target_wp = wp.from_torch(self.target)
+            self.ctrl_limits_wp = wp.from_torch(self.ctrl_limits)
             self.qids_wp,self.vids_wp = wp.from_torch(self.qids),wp.from_torch(self.vids)
             wp.synchronize_device()
             with self.stream():
@@ -91,7 +92,7 @@ class Environment:
         for _ in range(self.substeps):
             self.wp.launch(self.pd_kernel,dim=(self.cfg.num_envs,12),
                            inputs=[self.data.qpos,self.data.qvel,self.data.ctrl,self.target_wp,
-                                   self.qids_wp,self.vids_wp,self.cfg.kp,self.cfg.kd,20.0])
+                                   self.qids_wp,self.vids_wp,self.cfg.kp,self.cfg.kd,self.ctrl_limits_wp])
             self.mjw.step(self.wmodel,self.data)
         self.mjw.forward(self.wmodel,self.data)
 
@@ -106,11 +107,20 @@ class Environment:
                                device=self.device,dtype=torch.float32)
 
     @torch.no_grad()
-    def reset(self, mask, randomize=True):
+    def reset(self, mask, randomize=True, reference_state=None, initial_action=None):
         with self.stream():
             if self.backend=='warp':mask.record_stream(self.torch_stream)
             n = self.cfg.num_envs
             qpos = self.initial.expand(n,-1).clone()
+            qvel = torch.zeros(n, self.model.nv, device=self.device)
+            if reference_state is not None:
+                if self.backend == 'warp':
+                    reference_state.record_stream(self.torch_stream)
+                    initial_action.record_stream(self.torch_stream)
+                qpos[:, :7] = reference_state[:, :7]
+                qpos[:, self.qids] = reference_state[:, 7:19]
+                qvel[:, :6] = reference_state[:, 19:25]
+                qvel[:, self.vids] = reference_state[:, 25:37]
             if randomize:
                 qpos[:,self.qids] += (torch.rand(n,12,device=self.device)*2-1)*self.cfg.reset_joint_noise
                 rv = (torch.rand(n,3,device=self.device)*2-1)*self.cfg.reset_tilt_noise
@@ -120,16 +130,20 @@ class Environment:
             if self.backend == 'warp':
                 self.mjw.reset_data(self.wmodel,self.data,self.wp.from_torch(mask.contiguous(),dtype=self.wp.bool))
                 self.qpos.copy_(torch.where(mask[:,None],qpos,self.qpos))
-                self.qvel.masked_fill_(mask[:,None],0)
+                self.qvel.copy_(torch.where(mask[:,None],qvel,self.qvel))
                 self.mjw.forward(self.wmodel,self.data)
             else:
                 for i in mask.nonzero().flatten().cpu().tolist():
                     d = self.cpu_data[i]
                     mujoco.mj_resetData(self.model,d)
                     d.qpos[:] = qpos[i].cpu().numpy()
+                    d.qvel[:] = qvel[i].cpu().numpy()
                     mujoco.mj_forward(self.model,d)
             self.steps.masked_fill_(mask,0)
-            self.last_action.masked_fill_(mask[:,None],0)
+            if initial_action is None:
+                self.last_action.masked_fill_(mask[:,None],0)
+            else:
+                self.last_action.copy_(torch.where(mask[:,None],initial_action,self.last_action))
             obs = proprio(self.state(),self.last_action,self.default)
             self.history.copy_(torch.where(mask[:,None,None],obs[:,None,:],self.history))
 
@@ -150,7 +164,7 @@ class Environment:
                 for i,d in enumerate(self.cpu_data):
                     for _ in range(self.substeps):
                         torque=self.cfg.kp*(targets_cpu[i]-d.qpos[self.qids_np])-self.cfg.kd*d.qvel[self.vids_np]
-                        d.ctrl[:]=np.clip(torque,-20,20)
+                        d.ctrl[:]=np.clip(torque, *self.model.actuator_ctrlrange.T)
                         mujoco.mj_step(self.model,d)
                     mujoco.mj_forward(self.model,d)
             self.steps += 1

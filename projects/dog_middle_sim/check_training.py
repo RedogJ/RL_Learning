@@ -54,6 +54,31 @@ def main():
     assert all(torch.equal(a,b) for a,b in zip(wm_before,wm.parameters()))
     assert all(x.grad is None for x in wm.parameters())
     print('PASS：Actor 经可微想象实际更新，世界模型参数/梯度隔离，Critic 回归有限')
+    moving_cfg = Config.for_task('canter')
+    moving_cfg.env.num_envs = 3
+    moving_cfg.model.wm_width = 64
+    moving = Environment(moving_cfg.env, 'cpu', 'cpu')
+    tracking, _, _, _ = make_modules(moving_cfg, moving)
+    tracking.reset(moving, torch.ones(3, dtype=torch.bool), randomize=False)
+    ticks = torch.tensor([0, 22, 23])  # 60 Hz 参考的 0.467 s 接缝跨过 50 Hz 控制步。
+    refs = tracking.reference_at(ticks)
+    following = tracking.reference_at(ticks + 1)
+    zero = torch.zeros(3, 12)
+    command = tracking.command(zero, ticks)
+    torch.testing.assert_close(tracking.targets(command), following[:, 7:19], atol=3e-6, rtol=1e-5)
+    torch.testing.assert_close(moving.state(), refs[:1].expand_as(refs))
+    goals = tracking.goal(refs, ticks).reshape(3, moving_cfg.env.future, 21)
+    torch.testing.assert_close(goals[:, 0, :12], following[:, 7:19])
+    reference_rewards = tracking.reward(refs, following, command, command, ticks)
+    for name, value in reference_rewards.items():
+        if name not in ('action_rate', 'joint_limit'):
+            torch.testing.assert_close(value, torch.full_like(value, tracking.dt*getattr(moving_cfg.reward, name+'_weight')))
+    tracking.phase_start.copy_(ticks)
+    moving.steps.fill_(4)
+    tracking.reset(moving, torch.tensor([True, False, False]), randomize=False)
+    torch.testing.assert_close(tracking.clock(moving.steps), torch.tensor([0, 26, 27]))
+    assert torch.isfinite(moving.step(command)).all()
+    print('PASS：canter 参考速度初始化、跨周期目标、跟踪奖励、残差 PD 和独立相位重置')
     if not args.skip_warp:
         gpu=Environment(replace(cfg.env,num_envs=4),'warp','cuda:0')
         mask=torch.ones(4,device='cuda:0',dtype=torch.bool)

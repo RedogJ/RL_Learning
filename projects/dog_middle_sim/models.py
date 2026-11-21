@@ -97,9 +97,9 @@ class Critic(nn.Module):
         return self.net(obs).squeeze(-1)
 
 
-def critic_observation(model,task,state,history,step,episode_steps):
+def critic_observation(model,task,state,history,step,episode_steps,tick=None):
     remaining=((episode_steps-step)/episode_steps).clamp(0,1).unsqueeze(-1)
-    return torch.cat((model.normalizer(represent(state)),task.goal(state),history.flatten(-2),
+    return torch.cat((model.normalizer(represent(state)),task.goal(state,tick),history.flatten(-2),
                       task.context.expand(*state.shape[:-1],4),remaining),-1)
 
 

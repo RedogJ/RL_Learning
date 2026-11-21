@@ -11,10 +11,11 @@ case "$mode" in
     check) module=dog_middle_sim.check_training ;;
     pd) module=dog_middle_sim.main ;;
     reference) module=dog_middle_sim.play_reference ;;
+    optimize-reference) module=dog_middle_sim.optimize_reference ;;
     retarget) module=dog_middle_sim.retarget ;;
     build) module=dog_middle_sim.build_model ;;
     check-model) module=dog_middle_sim.check_model ;;
-    *) printf '用法：bash run_gpu.sh [train|play|evaluate|check|pd|reference|retarget|build|check-model] [参数]\n' >&2; exit 2 ;;
+    *) printf '用法：bash run_gpu.sh [train|play|evaluate|check|pd|reference|retarget|optimize-reference|build|check-model] [参数]\n' >&2; exit 2 ;;
 esac
 mkdir -p "$project/logs" "$project/.cache/warp"
 args=("$@")
@@ -34,7 +35,13 @@ for ((i=0; i<${#args[@]}; i++)); do
             j=$i; value="${args[i]#*=}"; prefix="${args[i]%%=*}=" ;;
         *) continue ;;
     esac
-    if [[ -e "$value" ]]; then
+    if [[ ( "$mode" == retarget || "$mode" == optimize-reference ) && "${args[i]%%=*}" == --output ]]; then
+        absolute="$(realpath -m -- "$value")"
+        case "$absolute" in
+            "$project/data"/*) args[j]="${prefix}/workspace/projects/dog_middle_sim/data/${absolute#"$project/data"/}" ;;
+            *) printf '优化参考输出需位于 projects/dog_middle_sim/data 下：%s\n' "$value" >&2; exit 2 ;;
+        esac
+    elif [[ -e "$value" ]]; then
         absolute="$(realpath -- "$value")"
         case "$absolute" in
             "$project"/*) args[j]="${prefix}/workspace/projects/dog_middle_sim/${absolute#"$project"/}" ;;
@@ -55,9 +62,10 @@ if [[ "$model_write" == true ]]; then
     mkdir -p "$repo_dir/assets/dog_middle/simulation"
     extra+=(-v "$repo_dir/assets/dog_middle/simulation:/workspace/assets/dog_middle/simulation")
 fi
-if [[ "$mode" == retarget ]]; then
+if [[ "$mode" == retarget || "$mode" == optimize-reference ]]; then
     mkdir -p "$project/data"
     extra+=(-v "$project/data:/workspace/projects/dog_middle_sim/data")
+    extra+=(-e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1)
     # 重新映射需要源 Go2 轨迹；普通播放不依赖该目录。
     extra+=(-v "$repo_dir/projects/go2_mujoco_mimic/data:/workspace/projects/go2_mujoco_mimic/data:ro")
 fi

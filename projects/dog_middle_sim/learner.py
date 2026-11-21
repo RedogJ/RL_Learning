@@ -57,23 +57,24 @@ def imagine(actor,critic,model,task,start,cfg,actor_optimizer,critic_optimizer,u
     episode_steps=round(ec.episode_seconds*ec.control_hz)
     state=start['state'][:,0];history=start['history'][:,0]
     step=start['step'][:,0].float();last_action=start['previous_action'][:,0]
+    tick=start.get('tick',start['step'])[:,0].long()
     n=state.shape[0];survival=state.new_ones(n);objective=state.new_zeros(n)
     model.requires_grad_(False);critic.requires_grad_(False);actor.requires_grad_(update_actor)
     observations=[];rewards=[];dones=[]
     vmax=task.max_step_reward/(1-tc.gamma)
     for t in range(tc.horizon):
-        observation=critic_observation(model,task,state,history,step,episode_steps)
-        action=actor(history,task.goal(state))
+        observation=critic_observation(model,task,state,history,step,episode_steps,tick)
+        action=task.command(actor(history,task.goal(state,tick)),tick)
         predicted=model(state,action,task.context.expand(n,4))
-        reward=sum(task.reward(state,predicted,action,last_action).values())
-        done=1-(1-task.termination(predicted,soft=True))*(step+1<episode_steps).float()
+        reward=sum(task.reward(state,predicted,action,last_action,tick).values())
+        done=1-(1-task.termination(predicted,soft=True,tick=tick+1))*(step+1<episode_steps).float()
         objective=objective+tc.gamma**t*survival*reward
         observations.append(observation.detach());rewards.append(reward.detach());dones.append(done.detach())
         survival=survival*(1-done)
-        state=predicted;step=step+1;last_action=action
+        state=predicted;step=step+1;tick=tick+1;last_action=action
         obs=proprio(state,action,task.default)
         history=torch.cat((history[:,1:],obs[:,None,:]),1)
-    tail_obs=critic_observation(model,task,state,history,step,episode_steps)
+    tail_obs=critic_observation(model,task,state,history,step,episode_steps,tick)
     objective=objective+tc.gamma**tc.horizon*survival*critic(tail_obs).clamp(max=vmax)
     actor_grad=state.new_zeros(())
     if update_actor:

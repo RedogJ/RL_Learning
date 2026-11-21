@@ -19,6 +19,8 @@ def main():
     for i, name in enumerate(JOINTS):
         assert model.actuator_trnid[i, 0] == model.joint(name).id
         assert model.actuator_gear[i, 0] == 1
+        effort = float(source.find(f"joint[@name='{name}']/limit").get("effort"))
+        np.testing.assert_allclose(model.actuator_ctrlrange[i], [-effort, effort])
     qids = [model.jnt_qposadr[model.joint(name).id] for name in JOINTS]
     rng = np.random.default_rng(42)
     errors = []

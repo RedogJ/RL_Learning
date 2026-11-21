@@ -4,11 +4,25 @@
 首个任务为 `standing`，参考来自已经验证能用 PD 维持的静态站姿。
 原始 URDF/STL、Go2 工程的配置和日志不修改。
 
-Go2 canter → middle 的独立映射参考已准备，使用 `bash run.sh middle reference --speed 0.5` 查看。
+`canter` 任务跟踪 Go2 → middle 自由摆动中心的周期参考，使用 `bash run.sh middle reference --speed 0.5` 查看参考。
 数据格式、映射方法和精度边界见 [参考数据说明](data/README.md)；当前未替换 standing 训练目标。
 
 这是参照官方关节坐标方案搭建的 Middle 实现，不是直接运行官方 G1/mjlab 工程，也不宣称已完成论文复现。
 静止站姿本来就能由 PD 维持；短测跑通不能证明学会了新技能或具有抗扰能力。
+
+## Canter 训练
+
+服务器使用具备 MuJoCo Warp、PyTorch 和 CUDA 的 `isaaclab-base:local` 镜像。Git 中需包含当前 `assets/dog_middle` 模型、项目源码以及 `data/go2_canter_free_centers/{clip.json,motion.npz}`。两个轨迹文件位于本项目目录内。训练直接读取映射结果，校验 MJCF 和关节顺序。运行命令的工作目录是仓库根目录。
+
+```bash
+bash run.sh middle train --task canter --num-envs 64 --cycles 500 --run-name canter_v1
+bash run.sh middle play --task canter --checkpoint latest
+bash run.sh middle train --task canter --resume latest --cycles 500 --run-name canter_v2
+```
+
+每个训练环境从首周期内的随机控制时刻初始化机身、关节及其速度。之后按 50 Hz 控制时钟采样 60 Hz 参考，跨周期累积位移和转向。策略接收未来 10 个控制时刻的目标，输出相对下一目标关节角的修正（默认 ±0.25 rad）。仿真和世界模型使用同一条实际下发的关节位置指令，想象从 Replay 记录的相位接续。各项权重见 `tasks/canter/reward_cfg.py`。确定性回放从相位零开始；`--random-reset` 可使用训练的初始化方式。
+
+每 50 个 cycle 和运行末尾保存检查点到 `logs/canter/<运行名>_<时间>/`。`latest` 在所选任务目录内按修改时间查找。检查点同时记录轨迹指纹；续训和回放核对此指纹。回放已下载的模型也可直接用 `--checkpoint 路径/model_500.pt`。
 
 ## 启动
 
@@ -40,7 +54,7 @@ bash run.sh middle --headless --seconds 30
 bash run.sh middle check
 ```
 
-`--resume latest` / `play --checkpoint latest` 选择 `logs/standing/*/latest.pt` 中最后修改的一份；
+默认 standing 模式下，`--resume latest` / `play --checkpoint latest` 选择 `logs/standing/*/latest.pt` 中最后修改的一份；
 不是最好模型，短测运行也可能被选中，建议使用明确路径。
 可通过 `MIDDLE_IMAGE`、`MIDDLE_DOCKER_PYTHON` 替换 Docker 镜像/容器解释器。
 所有窗口模式自动传递 DISPLAY/XAUTHORITY；`MIDDLE_PYTHON` 不再使用。
@@ -86,7 +100,7 @@ dog_middle_sim/
 - Actor：10帧42D自身历史；10帧21D参考经目标编码器得到32D latent，再与历史一起解码12D有界动作。
   静止参考的未来10帧内容相同；目标含关节角12、机身坐标相对位置3、相对朝向6D。
   Actor隐藏层为512/256/128，较官方默认缩小，配置可调整。
-- 动作范围[-1,1]；目标角 = 默认站姿角 + 0.25 rad × 动作，再裁到关节限位；每个物理步PD限幅±20 N·m。
+- 动作范围[-1,1]；目标角 = 默认站姿角 + 0.25 rad × 动作，再裁到关节限位；每个物理步按每个执行器的 ctrlrange 限制 PD 力矩。
 - Actor自身观测中的关节速度乘0.1、角速度乘0.2；WM状态和误差日志始终使用真实物理单位。
 - 输入归一化由新数据持续更新；WM监督损失按固定物理误差尺度配权。
 - Critic包含34D状态表示、210D目标、420D自身历史、4D context、1D剩余时间；隐藏层256/128。
@@ -151,8 +165,8 @@ RNG、参考状态、模型哈希、配置和历史区间；不把Replay和物�
 6. 用逆运动学求机身水平的四足站姿，再按全部碰撞网格的最低点放置根高度，避免
    初始穿地。不是从实机导出的站姿。BODY 原点高度不等于机身质心高度。
 7. 当前仿真假设：地面摩擦 0.8，关节 damping=0.3、frictionloss=0.02、armature=0.002；
-   PD 默认 kp=40、kd=1；电机按原 URDF effort 限幅为 ±20 N·m。
-   URDF velocity=1.5 rad/s 不被当成硬速度限幅。均不是经过辨识的电机参数。
+   PD 默认 kp=40、kd=1；髋部按 DM6006 的 12 N·m 版本（24 V）设置峰值力矩 12 N·m、空载转速 240 rpm（25.132741 rad/s）；膝部 MG4005V2 为 2.5 N·m、320 rpm（33.510322 rad/s）。无额外外部传动比假设。
+   规格来源：[DM-J6006-2EC 手册](https://manuals.plus/damiao/dm-j6006-2ec-servo-motor-manual.pdf)、[MG4005-i10 V2 参数表](https://riotech.co.kr/wp-content/uploads/2024/10/MG4005-i10-V2.pdf)。标准 URDF 的 effort 和 velocity 是独立上限，不能视为可同时达到；仿真按 effort 限力，不强裁速度，也不表示已实现速度–力矩曲线。
 8. 这里只能说明模型可加载、运动学一致及当前站姿下 PD 可维持站立；
    不说明可抗任意扰动、不说明已有 RL 策略，也不说明具备 sim2real 精度。
 

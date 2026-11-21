@@ -1,0 +1,122 @@
+{
+  "format": "middle_motion_v1",
+  "source": "projects/go2_mujoco_mimic/data/kine2go/ai4_dog_canter/motion.npy",
+  "source_sha256": "c4de6861404d53b0fe5a09b3573d53b6f833c107f4689641544c697c43dd841c",
+  "source_frames": [
+    430,
+    459
+  ],
+  "source_clip": {
+    "name": "ai4_dog_canter",
+    "source": "AI4Animation - natural dog mocap (SIGGRAPH 2018 release)",
+    "source_url": "https://github.com/sebastianstarke/AI4Animation/tree/master/AI4Animation/SIGGRAPH_2018",
+    "license": "CC BY-NC 4.0",
+    "attribution": "H. Zhang et al., 'Mode-Adaptive Neural Networks for Quadruped Motion Control', SIGGRAPH 2018",
+    "fps": 60,
+    "n_frames": 571,
+    "duration_s": 9.517,
+    "description": "dog canter (AI4Animation paper eval set)",
+    "tags": [
+      "canter"
+    ]
+  },
+  "fps": 60.0,
+  "frames": 29,
+  "duration_seconds": 0.4666666666666667,
+  "joint_names": [
+    "FL_UP_joint1",
+    "FL_UP_joint2",
+    "FL_LOW_joint",
+    "FR_UP_joint1",
+    "FR_UP_joint2",
+    "FR_LOW_joint",
+    "RL_UP_joint1",
+    "RL_UP_joint2",
+    "RL_LOW_joint",
+    "RR_UP_joint1",
+    "RR_UP_joint2",
+    "RR_LOW_joint"
+  ],
+  "morphology_scale": 0.7302889906659367,
+  "stride_scale": 0.65,
+  "lift_scale": 0.4,
+  "axis_mapping": [
+    [
+      0.0,
+      1.0,
+      0.0
+    ],
+    [
+      -1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "cycle_delta_yaw_rad": 0.06528117316302232,
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "center_mode": "optimized_body_frame",
+  "foot_centers_body_m": [
+    [
+      0.045742941636019746,
+      -0.2684426268697889,
+      -0.24391488228562708
+    ],
+    [
+      -0.1359127404065939,
+      -0.2661688704299081,
+      -0.2257002306465041
+    ],
+    [
+      0.08200167738105285,
+      0.19235597352683886,
+      -0.22612242655245693
+    ],
+    [
+      -0.1420595347832468,
+      0.24925622092804564,
+      -0.21441359043870173
+    ]
+  ],
+  "cycle_delta_xy_m": [
+    -0.03365905511873726,
+    -0.5858569259049793
+  ],
+  "joint_cycle_gap_rad": 0.0,
+  "contact_height_m": 0.003,
+  "velocity_scale": 0.35,
+  "urdf_velocity_limits_rad_s": [
+    25.132741,
+    25.132741,
+    33.510322,
+    25.132741,
+    25.132741,
+    33.510322,
+    25.132741,
+    25.132741,
+    33.510322,
+    25.132741,
+    25.132741,
+    33.510322
+  ],
+  "solver_iterations": 129,
+  "before": {
+    "peak_velocity_fraction": 1.42280792119507,
+    "max_stance_step_slip_m": 0.018931051132664353,
+    "max_stance_height_error_m": 0.005638651332314563,
+    "min_ground_height_m": -8.422086639203741e-10,
+    "relative_foot_rms_m": 0.02645070499634288
+  },
+  "after": {
+    "peak_velocity_fraction": 0.9482558001020014,
+    "max_stance_step_slip_m": 9.389389662734006e-11,
+    "max_stance_height_error_m": 3.0475382287176167e-10,
+    "min_ground_height_m": -6.107624822559998e-12,
+    "relative_foot_rms_m": 0.003133040625534716
+  },
+  "seed_sha256": "0074d285c877e6a24552028c9c3358521c19c997c4fd8f6889c120bdf1cd29f0"
+}

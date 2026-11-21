@@ -11,23 +11,23 @@ import time
 import numpy as np
 import torch
 
-from .config import Config,from_dict
+from .config import Config,from_dict,reward_config
 from .environment import Environment
 from .kinematics import Kinematics
 from .models import Actor,Dynamics,Critic
 from .replay import Replay
 from .learner import fit_world,imagine,validate_world
 from .tasks.standing.task import StandingTask
-from .tasks.standing.reward_cfg import RewardCfg
+from .tasks.canter.task import CanterTask
 from .build_model import JOINTS,OUTPUT
 
 PROJECT=Path(__file__).resolve().parent
 
 
-def resolve_checkpoint(value):
+def resolve_checkpoint(value, task='standing'):
     if value=='latest':
-        paths=list((PROJECT/'logs/standing').glob('*/latest.pt'))
-        if not paths: raise FileNotFoundError('没有 standing 检查点')
+        paths=list((PROJECT/'logs'/task).glob('*/latest.pt'))
+        if not paths: raise FileNotFoundError(f'没有 {task} 检查点')
         return max(paths,key=lambda p:p.stat().st_mtime_ns)
     path=Path(value).expanduser()
     if path.is_dir():path=path/'latest.pt'
@@ -45,9 +45,15 @@ def save(run,payload):
     print(f'已保存：{numbered}',flush=True)
 
 
-def make_modules(cfg,env):
+def make_task(cfg,env):
     fk=Kinematics(env.model).to(env.device)
-    task=StandingTask(cfg.env,cfg.reward,fk,env.reference,env.limits,env.context)
+    if cfg.task == "canter":
+        return CanterTask(cfg,env,fk)
+    return StandingTask(cfg.env,cfg.reward,fk,env.reference,env.limits,env.context)
+
+
+def make_modules(cfg,env):
+    task=make_task(cfg,env)
     actor=Actor(cfg).to(env.device)
     wm=Dynamics(cfg,env.default,env.limits).to(env.device)
     critic=Critic(cfg).to(env.device)
@@ -56,11 +62,11 @@ def make_modules(cfg,env):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--task',choices=['standing'],default='standing')
+    parser.add_argument('--task',choices=['standing','canter'])
     parser.add_argument('--backend',choices=['warp','cpu'],default='warp')
     parser.add_argument('--device',default='cuda:0')
     parser.add_argument('--resume')
-    parser.add_argument('--run-name',default='standing')
+    parser.add_argument('--run-name')
     parser.add_argument('--cycles',type=int,default=1000,help='本次追加的 cycle 数')
     for name in ['num-envs','collect-steps','buffer-steps','wm-batch','wm-window','wm-updates',
                  'wm-warmup','critic-warmup','actor-batch','actor-rounds','horizon','wm-width',
@@ -72,14 +78,17 @@ def main():
     args=parser.parse_args()
     checkpoint=None
     if args.resume:
-        cp=resolve_checkpoint(args.resume)
+        cp=resolve_checkpoint(args.resume,args.task or 'standing')
         checkpoint=torch.load(cp,map_location=args.device,weights_only=False)
         if checkpoint.get('format')!='middle_supermimic_v1':raise ValueError('不是 middle 检查点')
         digest=hashlib.sha256(OUTPUT.read_bytes()).hexdigest()
         if checkpoint.get('model_sha256',digest)!=digest:raise ValueError('MJCF 已变化，不能静默续训旧世界模型')
         cfg=from_dict(checkpoint['config'])
-        cfg.reward=RewardCfg()  # 续训使用当前奖励，旧配置仍保存在上一段历史中。
-    else:cfg=Config()
+        if args.task and args.task != cfg.task:
+            raise ValueError(f'任务与检查点不符：{args.task} / {cfg.task}')
+        cfg.reward=reward_config(cfg.task)()  # 续训使用当前奖励，旧配置仍保存在上一段历史中。
+    else:
+        cfg = Config.for_task(args.task or 'standing')
     cfg.train.cycles=args.cycles
     for key,value in vars(args).items():
         if value is None:continue
@@ -103,6 +112,10 @@ def main():
     print(f'初始化真实仿真：{args.backend}，envs={cfg.env.num_envs}；首次 Warp 内核编译可能较慢。',flush=True)
     env=Environment(cfg.env,args.backend,args.device)
     task,actor,wm,critic=make_modules(cfg,env)
+    if checkpoint and checkpoint.get('motion_id') != task.motion_id:
+        raise ValueError('参考轨迹或元数据与检查点不匹配')
+    if cfg.task == 'canter':
+        task.reset(env, torch.ones_like(env.steps, dtype=torch.bool))
     actor_opt=torch.optim.Adam(actor.parameters(),lr=tc.actor_lr,betas=(.9,.95))
     wm_opt=torch.optim.Adam(wm.parameters(),lr=tc.wm_lr)
     critic_opt=torch.optim.Adam(critic.parameters(),lr=tc.critic_lr)
@@ -128,11 +141,11 @@ def main():
         for group in optimizer.param_groups:group['lr']=lr
     if reward_changed:cfg.train.critic_warmup=max(cfg.train.critic_warmup,5)
     stamp=datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d_%H-%M-%S_%f')
-    run=PROJECT/'logs/standing'/f'{args.run_name}_{stamp}'
+    run=PROJECT/'logs'/cfg.task/f'{args.run_name or cfg.task}_{stamp}'
     run.mkdir(parents=True)
     config=asdict(cfg)
     history=history+[{'start_cycle':start_cycle+1,'end_cycle':None,'config':config,
-                     'source_checkpoint':str(cp) if checkpoint else None}]
+                     'motion_id':task.motion_id, 'source_checkpoint':str(cp) if checkpoint else None}]
     (run/'run.json').write_text(json.dumps({'config':config,'history':history},ensure_ascii=False,indent=2)+'\n')
     replay=Replay(tc.buffer_steps,env.device)
     # 至少四个环境时，最后约 20% 仅用于 WM 验证；不进入监督 batch 或想象起点。
@@ -140,10 +153,11 @@ def main():
     training_envs=cfg.env.num_envs-heldout
     episode_steps=round(cfg.env.episode_seconds*cfg.env.control_hz)
     episode_return=torch.zeros(cfg.env.num_envs,device=env.device)
-    print(f'Middle SuperMimic | task=standing | {args.backend} {env.device} | envs={cfg.env.num_envs}\n'
+    print(f'Middle SuperMimic | task={cfg.task} | {args.backend} {env.device} | envs={cfg.env.num_envs}\n'
           f'collect={tc.collect_steps}, WM={tc.wm_batch}×{tc.wm_window}×{tc.wm_updates}, '
           f'imagination={tc.actor_batch}×{tc.horizon}×{tc.actor_rounds}\n日志：{run}',flush=True)
-    print('这是 PD 站姿参考的模仿训练；不是 Go2 动作，不是纯 PPO。',flush=True)
+    if cfg.task == 'canter':
+        print(f'自由中心 canter | 随机起始相位 | 参考角 + 策略修正 | motion_id={task.motion_id}', flush=True)
     try:
         for local_cycle in range(1,tc.cycles+1):
             cycle=start_cycle+local_cycle;begin=time.monotonic()
@@ -155,15 +169,17 @@ def main():
                 with torch.no_grad():
                     state=env.state();old_history=env.history.clone();last_action=env.last_action.clone()
                     old_step=env.steps.clone()
-                    goals=task.goal(state)
+                    tick=task.clock(old_step)
+                    goals=task.goal(state,tick)
                     action=(actor(old_history,goals)+tc.exploration*torch.randn_like(last_action)).clamp(-1,1)
+                    action=task.command(action,tick)
                     next_state=env.step(action)
-                    terms=task.reward(state,next_state,action,last_action)
+                    terms=task.reward(state,next_state,action,last_action,tick)
                     reward=sum(terms.values())
-                    failed=task.termination(next_state)
+                    failed=task.termination(next_state,tick=tick+1)
                     truncated=env.steps>=episode_steps;done=failed|truncated
                     replay.add({'state':state,'next_state':next_state,'action':action,
-                                'previous_action':last_action,'history':old_history,'step':old_step,'done':done})
+                                'previous_action':last_action,'history':old_history,'step':old_step,'tick':tick,'done':done})
                     episode_return+=reward
                     complete_count+=done.sum();complete_return+=(episode_return*done).sum()
                     complete_time+=(env.steps*done).sum()*env.dt
@@ -172,7 +188,7 @@ def main():
                     fresh_states.append(state);fresh_actions.append(action)
                     fresh_obs.append(old_history[:,-1]);fresh_goals.append(goals)
                     episode_return.masked_fill_(done,0)
-                    env.reset(done)
+                    task.reset(env,done)
             fresh_states=torch.stack(fresh_states);fresh_actions=torch.stack(fresh_actions)
             if not torch.isfinite(fresh_states).all() or not torch.isfinite(env.state()).all():
                 raise RuntimeError('真实仿真出现非有限状态，停止优化')
@@ -220,7 +236,7 @@ def main():
                 history[-1]['end_cycle']=cycle
                 save(run,{'format':'middle_supermimic_v1','cycle':cycle,'config':config,'history':history,
                           'model_sha256':hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),
-                          'joint_names':list(JOINTS),'reference':env.reference,'actor':actor.state_dict(),
+                          'motion_id':task.motion_id,'joint_names':list(JOINTS),'reference':env.reference,'actor':actor.state_dict(),
                           'world_model':wm.state_dict(),'critic':critic.state_dict(),
                           'actor_optimizer':actor_opt.state_dict(),'wm_optimizer':wm_opt.state_dict(),
                           'critic_optimizer':critic_opt.state_dict(),'torch_rng':torch.get_rng_state(),

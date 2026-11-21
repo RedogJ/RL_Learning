@@ -1,5 +1,6 @@
 """Middle SuperMimic 配置；网络、仿真、训练分别管理。"""
 from dataclasses import dataclass, field
+import math
 from .tasks.standing.reward_cfg import RewardCfg
 
 
@@ -12,6 +13,7 @@ class EnvCfg:
     kp: float = 40.0
     kd: float = 1.0
     action_scale: float = 0.25  # rad；目标角 = 参考默认站姿角 + scale * tanh动作
+    residual_scale: float = 0.25  # canter 相对下一控制时刻参考角的修正幅度，rad
     reset_joint_noise: float = 0.02  # rad，逐环境独立采样
     reset_tilt_noise: float = 0.04  # rad，初始 roll/pitch
     history: int = 10
@@ -65,8 +67,27 @@ class Config:
     model: ModelCfg = field(default_factory=ModelCfg)
     train: TrainCfg = field(default_factory=TrainCfg)
     reward: RewardCfg = field(default_factory=RewardCfg)
+    task: str = "standing"
+
+    @classmethod
+    def for_task(cls, task):
+        cfg = cls(task=task, reward=reward_config(task)())
+        if task == 'canter':
+            # 每个关节范围约 ±1.57 rad；相对默认角编码时覆盖整个行程。
+            cfg.env.action_scale = math.pi
+        return cfg
+
+
+def reward_config(task):
+    if task == 'canter':
+        from .tasks.canter.reward_cfg import RewardCfg as CanterRewardCfg
+        return CanterRewardCfg
+    if task == 'standing':
+        return RewardCfg
+    raise ValueError(f'未知任务 {task}')
 
 
 def from_dict(value):
+    task = value.get('task', 'standing')
     return Config(EnvCfg(**value['env']), ModelCfg(**value['model']),
-                  TrainCfg(**value['train']), RewardCfg(**value['reward']))
+                  TrainCfg(**value['train']), reward_config(task)(**value['reward']), task)
