@@ -11,7 +11,7 @@ import time
 import numpy as np
 import torch
 
-from .config import Config,from_dict,reward_config
+from .config import Config,from_dict,reward_config,TASK_NAMES
 from .environment import Environment
 from .kinematics import Kinematics
 from .models import Actor,Dynamics,Critic
@@ -19,6 +19,7 @@ from .replay import Replay
 from .learner import fit_world,imagine,validate_world
 from .tasks.standing.task import StandingTask
 from .tasks.canter.task import CanterTask
+from .tasks.sideflip.task import SideflipTask
 from .build_model import JOINTS,OUTPUT
 
 PROJECT=Path(__file__).resolve().parent
@@ -47,6 +48,8 @@ def save(run,payload):
 
 def make_task(cfg,env):
     fk=Kinematics(env.model).to(env.device)
+    if cfg.task == "sideflip":
+        return SideflipTask(cfg,env,fk)
     if cfg.task == "canter":
         return CanterTask(cfg,env,fk)
     return StandingTask(cfg.env,cfg.reward,fk,env.reference,env.limits,env.context)
@@ -62,7 +65,7 @@ def make_modules(cfg,env):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--task',choices=['standing','canter'])
+    parser.add_argument('--task',choices=TASK_NAMES)
     parser.add_argument('--backend',choices=['warp','cpu'],default='warp')
     parser.add_argument('--device',default='cuda:0')
     parser.add_argument('--resume')
@@ -114,7 +117,7 @@ def main():
     task,actor,wm,critic=make_modules(cfg,env)
     if checkpoint and checkpoint.get('motion_id') != task.motion_id:
         raise ValueError('参考轨迹或元数据与检查点不匹配')
-    if cfg.task == 'canter':
+    if task.motion_id is not None:
         task.reset(env, torch.ones_like(env.steps, dtype=torch.bool))
     actor_opt=torch.optim.Adam(actor.parameters(),lr=tc.actor_lr,betas=(.9,.95))
     wm_opt=torch.optim.Adam(wm.parameters(),lr=tc.wm_lr)
@@ -156,8 +159,8 @@ def main():
     print(f'Middle SuperMimic | task={cfg.task} | {args.backend} {env.device} | envs={cfg.env.num_envs}\n'
           f'collect={tc.collect_steps}, WM={tc.wm_batch}×{tc.wm_window}×{tc.wm_updates}, '
           f'imagination={tc.actor_batch}×{tc.horizon}×{tc.actor_rounds}\n日志：{run}',flush=True)
-    if cfg.task == 'canter':
-        print(f'自由中心 canter | 随机起始相位 | 参考角 + 策略修正 | motion_id={task.motion_id}', flush=True)
+    if task.motion_id is not None:
+        print(f'参考={task.motion_path.parent.name} | 随机起始相位 | 高度误差阈值={cfg.env.height_threshold:.2f} m | motion_id={task.motion_id}', flush=True)
     try:
         for local_cycle in range(1,tc.cycles+1):
             cycle=start_cycle+local_cycle;begin=time.monotonic()

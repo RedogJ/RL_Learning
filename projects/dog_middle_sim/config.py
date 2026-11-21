@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 import math
 from .tasks.standing.reward_cfg import RewardCfg
 
+TASK_NAMES = ("standing", "canter", "sideflip")
+
 
 @dataclass
 class EnvCfg:
@@ -13,7 +15,7 @@ class EnvCfg:
     kp: float = 40.0
     kd: float = 1.0
     action_scale: float = 0.25  # rad；目标角 = 参考默认站姿角 + scale * tanh动作
-    residual_scale: float = 0.25  # canter 相对下一控制时刻参考角的修正幅度，rad
+    residual_scale: float = 0.25  # 动作跟踪策略相对下一控制时刻参考角的修正幅度，rad
     reset_joint_noise: float = 0.02  # rad，逐环境独立采样
     reset_tilt_noise: float = 0.04  # rad，初始 roll/pitch
     history: int = 10
@@ -72,13 +74,18 @@ class Config:
     @classmethod
     def for_task(cls, task):
         cfg = cls(task=task, reward=reward_config(task)())
-        if task == 'canter':
+        if task in ('canter', 'sideflip'):
             # 每个关节范围约 ±1.57 rad；相对默认角编码时覆盖整个行程。
             cfg.env.action_scale = math.pi
+        if task == 'sideflip':
+            cfg.env.height_threshold = 0.15  # m；机身与当前参考帧的世界高度差。
         return cfg
 
 
 def reward_config(task):
+    if task == 'sideflip':
+        from .tasks.sideflip.reward_cfg import RewardCfg as SideflipRewardCfg
+        return SideflipRewardCfg
     if task == 'canter':
         from .tasks.canter.reward_cfg import RewardCfg as CanterRewardCfg
         return CanterRewardCfg

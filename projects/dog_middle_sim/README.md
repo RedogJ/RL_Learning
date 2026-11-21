@@ -24,6 +24,18 @@ bash run.sh middle train --task canter --resume latest --cycles 500 --run-name c
 
 每 50 个 cycle 和运行末尾保存检查点到 `logs/canter/<运行名>_<时间>/`。`latest` 在所选任务目录内按修改时间查找。检查点同时记录轨迹指纹；续训和回放核对此指纹。回放已下载的模型也可直接用 `--checkpoint 路径/model_500.pt`。
 
+## 左侧空翻训练
+
+`sideflip` 使用 `data/go2_sideflip_left_layout/{motion.npz,clip.json}`。这一版参考跟踪膝关节和六对脚的相对布局，一次侧翻约 2.53 s。部署到服务器时，请同时提交这两个文件。
+
+```bash
+bash run.sh middle train --task sideflip --num-envs 64 --cycles 500 --run-name sideflip_v1
+bash run.sh middle play --task sideflip --checkpoint latest
+bash run.sh middle train --task sideflip --resume latest --cycles 500 --run-name sideflip_v2
+```
+
+训练从参考的随机相位开始，按 50 Hz 连续跟踪循环轨迹；默认策略回放从第 0 帧开始。每个控制步比较实际机身和同一时刻参考机身的高度，绝对差超过 0.15 m 或重力投影 Z 分量差超过 0.8 时触发 fallen。回合最长 10 s。世界模型想象使用对应的软终止。奖励配置在 `tasks/sideflip/reward_cfg.py`，检查点在 `logs/sideflip/`。
+
 ## 启动
 
 所有命令从 RL_Learning 根目录执行，全部通过 Docker 使用 `isaaclab-base:local`。

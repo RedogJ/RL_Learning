@@ -1,0 +1,115 @@
+{
+  "format": "middle_motion_v1",
+  "source": "projects/go2_mujoco_mimic/data/go2_flip_to/sideflip_left_30hz/motion.npy",
+  "source_sha256": "dea36c1da0e09c60011ccc4beb31227a4757b3a25fd4f90666971384a7a40ce5",
+  "source_frames": [
+    0,
+    77
+  ],
+  "source_clip": {
+    "fps": 30.0,
+    "source": "projects/go2_mujoco_mimic/data/go2_flip_to/quad_sideflip_50hz.txt",
+    "mode": "kinematic_reference",
+    "frames": 77,
+    "duration_s": 2.533333333333333,
+    "notes": "Root and joints define reference; current Warp environment computes body poses and velocities from them."
+  },
+  "fps": 30.0,
+  "frames": 77,
+  "duration_seconds": 2.533333333333333,
+  "joint_names": [
+    "FL_UP_joint1",
+    "FL_UP_joint2",
+    "FL_LOW_joint",
+    "FR_UP_joint1",
+    "FR_UP_joint2",
+    "FR_LOW_joint",
+    "RL_UP_joint1",
+    "RL_UP_joint2",
+    "RL_LOW_joint",
+    "RR_UP_joint1",
+    "RR_UP_joint2",
+    "RR_LOW_joint"
+  ],
+  "morphology_scale": 0.7302889906659367,
+  "stride_scale": 0.65,
+  "lift_scale": 0.4,
+  "axis_mapping": [
+    [
+      0.0,
+      1.0,
+      0.0
+    ],
+    [
+      -1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "cycle_delta_yaw_rad": 0.0,
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "center_mode": "optimized_body_frame",
+  "foot_centers_body_m": [
+    [
+      0.13692816481996553,
+      -0.271363973636987,
+      -0.24692223829744855
+    ],
+    [
+      -0.15949194650610388,
+      -0.2162636053740463,
+      -0.24114864550740284
+    ],
+    [
+      0.0530636504145277,
+      0.09436023852115796,
+      -0.2264002014398068
+    ],
+    [
+      -0.077780412529107,
+      0.10404115659003706,
+      -0.22478586177236198
+    ]
+  ],
+  "cycle_delta_xy_m": [
+    0.14240635883857772,
+    0.0
+  ],
+  "joint_cycle_gap_rad": 0.0,
+  "contact_height_m": 0.003,
+  "velocity_scale": 1.0,
+  "urdf_velocity_limits_rad_s": [
+    25.132741,
+    25.132741,
+    33.510322,
+    25.132741,
+    25.132741,
+    33.510322,
+    25.132741,
+    25.132741,
+    33.510322,
+    25.132741,
+    25.132741,
+    33.510322
+  ],
+  "solver_iterations": 311,
+  "before": {
+    "peak_velocity_fraction": 0.0,
+    "max_stance_step_slip_m": 0.03536365301731502,
+    "max_stance_height_error_m": 0.12441544306312988,
+    "min_ground_height_m": -0.12441544306312988,
+    "relative_foot_rms_m": 0.026905097018254494
+  },
+  "after": {
+    "peak_velocity_fraction": 0.2396089754250908,
+    "max_stance_step_slip_m": 3.4291912580212416e-14,
+    "max_stance_height_error_m": 7.3673706024735e-14,
+    "min_ground_height_m": -7.3673706024735e-14,
+    "relative_foot_rms_m": 0.005959400389977463
+  }
+}

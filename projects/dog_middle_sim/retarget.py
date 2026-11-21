@@ -25,11 +25,15 @@ def rotation(q):
     return Rotation.from_quat(np.asarray(q)[...,[1,2,3,0]])
 
 
+def cycle_joint_angles(frames):
+    joint = frames[:, 6:18].astype(float).reshape(-1, 3, 4).transpose(0, 2, 1).reshape(-1, 12)
+    phase = np.linspace(0, 1, len(frames))
+    return joint - phase[:, None] * (joint[-1] - joint[0])
+
+
 def source_cycle(frames):
     phase=np.linspace(0,1,len(frames))
-    joint=frames[:,6:18].reshape(-1,3,4).transpose(0,2,1).reshape(-1,12)
-    # 原始片段近似周期：分摊端点角差，使循环时姿态不跳变。
-    joint-=phase[:,None]*(joint[-1]-joint[0])
+    joint=cycle_joint_angles(frames)
     raw_rotation=rotation(frames[:,51:55])
     first_yaw=raw_rotation[0].as_euler('ZYX')[0]
     heading=Rotation.from_euler('z',-first_yaw)

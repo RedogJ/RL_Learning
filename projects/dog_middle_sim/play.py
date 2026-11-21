@@ -4,7 +4,7 @@ import json
 import hashlib
 import time
 import torch
-from .config import from_dict
+from .config import from_dict,TASK_NAMES
 from .environment import Environment
 from .models import Actor
 from .train import resolve_checkpoint,make_task
@@ -14,7 +14,7 @@ from .mouse import MouseInteraction
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--task',choices=['standing','canter'])
+    parser.add_argument('--task',choices=TASK_NAMES)
     parser.add_argument('--checkpoint',default='latest')
     parser.add_argument('--headless',action='store_true')
     parser.add_argument('--seconds',type=float,default=10)
@@ -49,7 +49,7 @@ def main():
         from mujoco import viewer as mj_viewer
         viewer=mj_viewer.launch_passive(env.model,env.cpu_data[0])
         viewer.cam.lookat[:]=(0,-0.05,0.1);viewer.cam.distance=1.8
-        if cfg.task == 'canter':
+        if task.motion_id is not None:
             import mujoco
             viewer.cam.type=mujoco.mjtCamera.mjCAMERA_TRACKING
             viewer.cam.trackbodyid=env.model.body('BODY').id

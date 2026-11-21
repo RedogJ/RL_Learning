@@ -8,7 +8,7 @@ import torch
 from .build_model import JOINTS
 from .config import Config
 from .environment import Environment
-from .train import make_modules
+from .train import make_modules, make_task
 from .learner import imagine
 from .math_utils import exp_quat
 
@@ -79,6 +79,22 @@ def main():
     torch.testing.assert_close(tracking.clock(moving.steps), torch.tensor([0, 26, 27]))
     assert torch.isfinite(moving.step(command)).all()
     print('PASS：canter 参考速度初始化、跨周期目标、跟踪奖励、残差 PD 和独立相位重置')
+    flip_cfg = Config.for_task('sideflip')
+    flip_cfg.env.num_envs = 3
+    flip_env = Environment(flip_cfg.env, 'cpu', 'cpu')
+    flip = make_task(flip_cfg, flip_env)
+    # 用最高点检查上下两侧的高度阈值，参考自身倒置时也应能继续跟踪。
+    cycle = flip.states[:flip.phase_count]
+    apex = cycle[:, 2].argmax().repeat(3)
+    assert cycle[apex[0], 2] - cycle[0, 2] > 0.2 and flip.motion_id != tracking.motion_id
+    ticks = torch.arange(flip.phase_count)
+    assert not flip.termination(cycle, tick=ticks).any()
+    state = flip.reference_at(apex).clone()
+    state[:, 2] += torch.tensor([0.149, 0.151, -0.151])
+    expected = torch.tensor([False, True, True])
+    torch.testing.assert_close(flip.termination(state, tick=apex), expected)
+    torch.testing.assert_close(flip.termination(state, soft=True, tick=apex) > 0.5, expected)
+    print('PASS：sideflip 独立参考、全周期参考位姿、15 cm 双向高度判定及软终止')
     if not args.skip_warp:
         gpu=Environment(replace(cfg.env,num_envs=4),'warp','cuda:0')
         mask=torch.ones(4,device='cuda:0',dtype=torch.bool)
