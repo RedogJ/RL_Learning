@@ -12,8 +12,12 @@ if [[ "$mode" == play || "$mode" == view ]]; then
     exec bash "$project/run_view.sh" "$@"
 fi
 image="${SUPERMIMIC_IMAGE:-isaaclab-base:local}"
-if ! docker image inspect "$image" >/dev/null 2>&1; then
-    echo "Runtime image unavailable: $image. Import the existing image with docker image load; see the project README." >&2
+docker_cmd=(docker)
+if ! docker info >/dev/null 2>&1; then
+    docker_cmd=(sudo docker)
+fi
+if ! "${docker_cmd[@]}" image inspect "$image" >/dev/null 2>&1; then
+    echo "Cannot access Docker image: $image (using ${docker_cmd[*]}). Check Docker permissions and the image tag." >&2
     exit 1
 fi
 python_bin="${SUPERMIMIC_PYTHON:-}"
@@ -37,7 +41,7 @@ for arg in "${args[@]}"; do [[ "$arg" != --video ]] || needs_video=true; done
 encoder="${VIDEO_FFMPEG_CONTAINER:-}"
 if [[ -z "$encoder" ]]; then
     if [[ -n "${VIDEO_FFMPEG:-}" ]]; then bash "$project/cache_encoder.sh"; encoder=/cache/ffmpeg
-    elif encoder="$(docker run --rm --pull=never --network none --entrypoint /bin/sh "$image" -c 'command -v ffmpeg' 2>/dev/null)"; then
+    elif encoder="$("${docker_cmd[@]}" run --rm --pull=never --network none --entrypoint /bin/sh "$image" -c 'command -v ffmpeg' 2>/dev/null)"; then
         :
     else
         encoder=/cache/ffmpeg
@@ -67,7 +71,7 @@ extra=()
 if [[ "$mode" == prepare ]]; then
     extra+=(--mount "type=bind,source=$project/data,target=/workspace/projects/go2_video_mimic/data")
 fi
-exec docker run --rm --init --pull=never --network none --gpus all --shm-size=2g \
+exec "${docker_cmd[@]}" run --rm --init --pull=never --network none --gpus all --shm-size=2g \
     --user "$(id -u):$(id -g)" --workdir /workspace \
     --entrypoint "$python_bin" \
     --env PYTHONPATH=/workspace/projects --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONUNBUFFERED=1 \

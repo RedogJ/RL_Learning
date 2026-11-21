@@ -5,7 +5,7 @@ differentiable imagination -> Actor and fixed lambda-return Critic updates.
 """
 import argparse
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -26,6 +26,8 @@ from .config import PROJECT, MOTION, TrainCfg
 from .environment import AnchorEnv, make_config, goal, ACTION_MAPPING
 
 FORMAT = 'go2_anchor_supermimic_v1'
+# Do not depend on the container's timezone database or default timezone.
+BEIJING_TIME = timezone(timedelta(hours=8), name='Asia/Shanghai')
 
 
 def sha(path):
@@ -264,9 +266,11 @@ def main():
         for group in opt_a.param_groups: group['lr'] = cfg.actor_lr
         torch.set_rng_state(checkpoint['torch_rng']); torch.cuda.set_rng_state_all(checkpoint['cuda_rng'])
         start = checkpoint['cycle']
-    run = PROJECT/'logs'/f'{args.run_name}_{datetime.now():%Y%m%d_%H%M%S_%f}'
+    started_at = datetime.now(BEIJING_TIME)
+    run = PROJECT/'logs'/f'{args.run_name}_{started_at:%Y%m%d_%H%M%S}'
     run.mkdir(parents=True)
     (run/'config.json').write_text(json.dumps(dict(train=asdict(cfg), env=asdict(env_cfg),
+         log_timezone='Asia/Shanghai', run_started_at=started_at.isoformat(timespec='seconds'),
          motion=str(motion), motion_sha256=sha(motion), reference_timing=metadata, action_mapping=ACTION_MAPPING,
          shared_stack='go2_mujoco_mimic: WarpGo2Env, Dynamics, MotionPolicy, StateValue, Replay, fit_critic'), indent=2))
     replay = Replay(cfg.buffer_steps, cfg.num_envs, env.device)
@@ -319,9 +323,10 @@ def main():
         if (cycle+1) % 10 == 0:
             metrics.update(validate_world(model, sample(replay, 32, cfg.window, holdout_ids)))
         metrics['seconds'] = time.monotonic()-begin
+        metrics['timestamp'] = datetime.now(BEIJING_TIME).isoformat(timespec='seconds')
         with (run/'metrics.jsonl').open('a') as f: f.write(json.dumps(metrics)+'\n')
         duration = f'{metrics["episode_duration_mean_s"]:.2f}s' if completed_seconds else '--'
-        print(f'[{cycle+1}] reward/s={metrics["real_reward_rate"]:.3f} WM={metrics["wm_loss"]:.4f} '
+        print(f'[{metrics["timestamp"]}] [{cycle+1}] reward/s={metrics["real_reward_rate"]:.3f} WM={metrics["wm_loss"]:.4f} '
               f'fallen={failures} episode={duration} actor={metrics["actor_updated"]} '
               f'{metrics["seconds"]:.2f}s', flush=True)
         if (cycle+1) % cfg.save_interval == 0 or cycle+1 == start+cfg.cycles:

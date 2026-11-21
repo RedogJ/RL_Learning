@@ -19,7 +19,7 @@ def arguments(argv=None):
     parser.add_argument('--speed', type=float, default=1., help='Wall-clock playback rate, not reference retiming')
     parser.add_argument('--ghost-offset-y', type=float, default=0., help='Reference ghost lateral offset in metres')
     parser.add_argument('--reset-delay', type=float, default=3.,
-                        help='Extra simulation seconds after reference end/timeout before reset; failures reset immediately')
+                        help='Extra simulation seconds after reference end/timeout before reset; failures do not reset')
     parser.add_argument('--seed', type=int, default=123)
     parser.add_argument('--random-start', action='store_true')
     parser.add_argument('--steps', type=int, default=0, help='Control steps; 0 keeps playing until the window closes')
@@ -108,7 +108,7 @@ def main():
           f"playback={args.speed:g}x", flush=True)
     print('Live GPU physics: solid=policy, blue=anchor reference. '
           'Space=pause/resume; close window or Ctrl+C to exit. '
-          f'Failure resets immediately; reference end/timeout resets after {args.reset_delay:g} extra simulation seconds. '
+          f'Failures do not reset; reference end/timeout resets after {args.reset_delay:g} extra simulation seconds. '
           'Reference holds its final pose during the delay.', flush=True)
     try:
         with torch.no_grad():
@@ -142,9 +142,10 @@ def main():
                     timeout_step = int(env.steps[0])
                 timeout_due = (timeout_step is not None and
                                int(env.steps[0]) - timeout_step >= reset_delay_steps)
-                done = failed | (truncated & timeout_due)
+                done = truncated & timeout_due
                 if bool(done[0]):
-                    print(f'Reset: failed={bool(failed[0])}, reference_end/timeout={bool(truncated[0])}, '
+                    print(f'Reset: reference_end/timeout={bool(truncated[0])}, '
+                          f'failed_ignored={bool(failed[0])}, '
                           f'episode_seconds={int(env.steps[0])*env.dt:.2f}', flush=True)
                     timeout_step = None
                 env.reset(done)

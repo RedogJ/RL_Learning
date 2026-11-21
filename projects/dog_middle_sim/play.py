@@ -3,6 +3,7 @@ import argparse
 import json
 import hashlib
 import time
+import mujoco
 import torch
 from .config import from_dict,TASK_NAMES
 from .environment import Environment
@@ -10,6 +11,33 @@ from .models import Actor
 from .train import resolve_checkpoint,make_task
 from .build_model import OUTPUT,JOINTS
 from .mouse import MouseInteraction
+
+
+class ReferenceOverlay:
+    """只在渲染场景中添加参考模型，不参与策略的物理仿真。"""
+    def __init__(self, model, qids):
+        self.model, self.qids = model, qids
+        self.data = mujoco.MjData(model)
+        self.opt = mujoco.MjvOption()
+        self.opt.geomgroup[:] = 0
+        self.opt.geomgroup[2] = 1
+        self.opt.sitegroup[:] = 0
+        self.perturb = mujoco.MjvPerturb()
+
+    def update(self, viewer, reference):
+        state = reference.detach().cpu().numpy().reshape(-1, 37)[0]
+        self.data.qpos[:7] = state[:7]
+        self.data.qpos[self.qids] = state[7:19]
+        mujoco.mj_forward(self.model, self.data)
+        with viewer.lock():
+            scene = viewer.user_scn
+            scene.ngeom = 0
+            mujoco.mjv_addGeoms(self.model, self.data, self.opt, self.perturb,
+                               mujoco.mjtCatBit.mjCAT_DYNAMIC, scene)
+            for i in range(scene.ngeom):
+                geom = scene.geoms[i]
+                geom.matid = -1
+                geom.rgba[:] = (0.08, 0.45, 1.0, 0.35)
 
 
 def main():
@@ -20,6 +48,8 @@ def main():
     parser.add_argument('--seconds',type=float,default=10)
     parser.add_argument('--output',help='保存评估 JSON')
     parser.add_argument('--random-reset',action='store_true')
+    parser.add_argument('--show-reference',action='store_true',
+                        help='叠加半透明蓝色参考模型，与策略共用参考时钟及世界坐标')
     args=parser.parse_args()
     torch.set_num_threads(2)
     path=resolve_checkpoint(args.checkpoint,args.task or 'standing')
@@ -45,22 +75,27 @@ def main():
     heights=[];orientation=[]
     viewer=None
     mouse=None
+    overlay=None
     if not args.headless:
         from mujoco import viewer as mj_viewer
         viewer=mj_viewer.launch_passive(env.model,env.cpu_data[0])
         viewer.cam.lookat[:]=(0,-0.05,0.1);viewer.cam.distance=1.8
         if task.motion_id is not None:
-            import mujoco
             viewer.cam.type=mujoco.mjtCamera.mjCAMERA_TRACKING
             viewer.cam.trackbodyid=env.model.body('BODY').id
         viewer.cam.azimuth=130;viewer.cam.elevation=-20
         viewer.opt.geomgroup[3]=0;viewer.opt.sitegroup[4]=0
         mouse=MouseInteraction(viewer,env.model,env.cpu_data[0])
+        if args.show_reference:
+            overlay=ReferenceOverlay(env.model,env.qids_np)
+            print('蓝色半透明模型为训练参考；按同一时刻、同一世界坐标叠加。',flush=True)
     try:
         with torch.no_grad():
             total_steps=0
             while viewer.is_running() if viewer else total_steps<round(args.seconds/env.dt):
                 begin=time.monotonic()
+                if overlay:
+                    overlay.update(viewer,task.reference_at(task.clock(env.steps)))
                 if mouse:mouse.sync()
                 state=env.state();previous_action=env.last_action.clone()
                 tick=task.clock(env.steps.clone())
