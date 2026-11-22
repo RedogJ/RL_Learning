@@ -28,6 +28,28 @@ bash run.sh middle train --task canter --resume latest --cycles 500 --run-name c
 
 `sideflip` 使用 `data/go2_sideflip_left_layout/{motion.npz,clip.json}`。这一版参考跟踪膝关节和六对脚的相对布局，一次侧翻约 2.53 s。部署到服务器时，请同时提交这两个文件。
 
+在工程根目录运行 `bash run.sh middle check-dynamics` 可检查这段参考在各帧所需的支撑力和电机力矩。加 `--frames` 可逐帧查看。检查按参考中的足端支撑标记计算，并将接触切换附近的帧单列。通过表示该帧在模型力矩上限和静摩擦锥内存在力分配，整段动作的跟踪能力需要另行验证。
+
+动力学优化的侧翻参考位于 `data/go2_sideflip_left_dynamics/`。在同一落脚位置和支撑顺序下，优化器把首末离地采样点的间隔设为 0.40 s，联合调整机身位姿、关节角和支撑力。可从根目录慢放并检查循环接缝。
+
+```bash
+motion=projects/dog_middle_sim/data/go2_sideflip_left_dynamics/motion.npz
+bash run.sh middle reference --motion "$motion" --speed 0.5
+bash run.sh middle check-dynamics --motion "$motion" --include-seam
+```
+
+要重新生成，运行 `bash run.sh middle optimize-sideflip --output projects/dog_middle_sim/data/sideflip_trial`，输出目录须为新目录。`--flight-intervals` 设置首末离地采样点之间的间隔数，默认 12，每个间隔为 1/30 s。
+
+服务器训练动力学优化版使用任务名 `sideflip_dynamics`。该任务与 `sideflip` 共用侧翻奖励和终止条件，独立保存到 `logs/sideflip_dynamics/`。部署时一并提交 `data/go2_sideflip_left_dynamics/{motion.npz,clip.json}`。从工程根目录执行：
+
+```bash
+bash run.sh middle train --task sideflip_dynamics --num-envs 64 --cycles 500 --run-name dynamics_v1
+bash run.sh middle play --task sideflip_dynamics --checkpoint latest
+bash run.sh middle train --task sideflip_dynamics --resume latest --cycles 500 --run-name dynamics_v2
+```
+
+首轮启动日志应显示 `参考=go2_sideflip_left_dynamics`。这版参考每周期 2.40 s，在 50 Hz 控制时钟上有 120 个起始相位。
+
 ```bash
 bash run.sh middle train --task sideflip --num-envs 64 --cycles 500 --run-name sideflip_v1
 bash run.sh middle play --task sideflip --checkpoint latest

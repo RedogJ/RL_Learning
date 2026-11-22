@@ -1,0 +1,212 @@
+"""给定 middle 周期运动和支撑标记，逐帧检查浮动基动力学和电机力矩可行性。"""
+import argparse
+from collections import Counter
+from pathlib import Path
+
+import mujoco
+import numpy as np
+from scipy.optimize import linprog
+
+from .build_model import JOINTS, LEGS, OUTPUT
+from .reference import Motion
+
+
+DEFAULT = Path(__file__).resolve().parent / 'data/go2_sideflip_left_layout/motion.npz'
+
+
+def required_force(model, data, poses, k, dt):
+    # 两个相邻姿态都相对当前姿态取切空间差分，避免对四元数分量做二阶差分。
+    before = np.empty(model.nv)
+    after = np.empty(model.nv)
+    mujoco.mj_differentiatePos(model, before, dt, poses[k], poses[k - 1])
+    mujoco.mj_differentiatePos(model, after, dt, poses[k], poses[k + 1])
+    data.qpos[:] = poses[k]
+    data.qvel[:] = (after - before) / 2
+    mujoco.mj_forward(model, data)
+    inertial = np.empty(model.nv)
+    mujoco.mj_mulM(model, data, inertial, (after + before) / dt)
+    return inertial + data.qfrc_bias - data.qfrc_passive
+
+
+def force_rays(model, data, feet, ground, outer):
+    # 当前模型为水平面、condim=3、同优先级、各向同性滑动摩擦。
+    sides = 16
+    angle = (np.arange(sides) + (0.5 if outer else 0)) * (2 * np.pi / sides)
+    blocks = []
+    for gid in feet:
+        mu = max(model.geom_friction[ground, 0], model.geom_friction[gid, 0])
+        if outer:
+            mu /= np.cos(np.pi / sides)
+        rays = np.array([mu * np.cos(angle), mu * np.sin(angle), np.ones(sides)])
+        point = data.geom_xpos[gid].copy()
+        point[2] -= model.geom_size[gid, 0]
+        jac = np.empty((3, model.nv))
+        mujoco.mj_jac(model, data, jac, None, point, model.geom_bodyid[gid])
+        blocks.append(jac.T @ rays)
+    return np.hstack(blocks) if blocks else np.empty((model.nv, 0))
+
+
+def minimum_load(response, demand, limits, static, base_tol, selected):
+    """最小化所选关节中最大的力矩/限幅比例。未选关节允许任意力矩。"""
+    joint = response[6:][selected]
+    possible = static[selected]
+    rhs = demand[6:][selected]
+    scale = limits[selected]
+    matrix = np.vstack((response[:6], -response[:6], joint, -joint))
+    load_column = np.r_[np.zeros(12), -scale, -scale]
+    upper = np.r_[demand[:6] + base_tol, -demand[:6] + base_tol, rhs + possible, -rhs + possible]
+    cost = np.r_[np.zeros(response.shape[1]), 1.]
+    constraints = np.column_stack((matrix, load_column))
+    result = linprog(cost, A_ub=constraints, b_ub=upper, bounds=(0., None), method='highs')
+    if not result.success and result.status != 2:
+        result = linprog(cost, A_ub=constraints, b_ub=upper, bounds=(0., None),
+                         method='highs-ipm', options={'presolve': False})
+    if result.status == 2:
+        return np.inf
+    if not result.success:
+        raise RuntimeError(result.message)
+    return float(result.fun)
+
+
+def flight_checks(times, com, angular_momentum, stance, gravity):
+    """对四足都离地的连续采样段，以首末质心位置为边界拟合自由飞行。"""
+    segments = []
+    air = np.flatnonzero(~stance.any(axis=1))
+    for ids in np.split(air, np.flatnonzero(np.diff(air) != 1) + 1):
+        if len(ids) < 4:
+            continue
+        t = times[ids]
+        duration = t[-1] - t[0]
+        u = ((t - t[0]) / duration)[:, None]
+        chord = (1-u)*com[ids[0]] + u*com[ids[-1]]
+        # 有固定两端点时，自由飞行质心 = 弦线 + 0.5*g*T²*u*(u-1)。
+        basis = 0.5 * u * (u-1) * gravity
+        offset = com[ids] - chord
+        fitted_sq = max(0., np.sum(offset*basis) / np.sum(basis*basis))
+        segment = dict(t0=t[0], t1=t[-1], duration=duration, fit_duration=np.sqrt(fitted_sq),
+                       observed_rise=offset[:, 2].max(), ballistic_rise=(basis[:, 2]*duration**2).max(),
+                       fit_rms=np.sqrt(np.mean(np.sum((offset-basis*fitted_sq)**2, axis=1))))
+        # 差分速度在切换附近可能跨接触，只比较内部帧的世界系刚体角动量。
+        segment['momentum_span'] = np.ptp(angular_momentum[ids[1:-1]], axis=0)
+        segments.append(segment)
+    return segments
+
+
+def inspect(path, *, include_seam=False):
+    motion = Motion(path)
+    with np.load(path, allow_pickle=False) as archive:
+        stance = archive['stance']
+    dt = 1 / motion.fps
+    np.testing.assert_allclose(np.diff(motion.times), dt)
+    if stance.dtype != np.bool_ or stance.shape != (len(motion.times), 4):
+        raise ValueError('参考应包含每帧四足的布尔支撑标记')
+    poses = motion.qpos
+    if include_seam:
+        # 末帧等于下一周期的起点，延长一帧即可在同一世界系检查接缝。
+        next_pose = motion.sample(motion.duration + dt)[0]
+        poses = np.vstack([poses, next_pose])
+        stance = np.vstack([stance, stance[1]])
+    model = mujoco.MjModel.from_xml_path(str(OUTPUT))
+    data = mujoco.MjData(model)
+    dofs = [model.joint(j).dofadr.item() for j in JOINTS]
+    np.testing.assert_array_equal(dofs, np.arange(6, model.nv))
+    np.testing.assert_array_equal(model.jnt_dofadr[model.actuator_trnid[:, 0]], dofs)
+    np.testing.assert_allclose(model.actuator_gear[:, 0], 1)
+    limits = model.actuator_ctrlrange[:, 1]
+    np.testing.assert_allclose(-model.actuator_ctrlrange[:, 0], limits)
+    weight = model.body_mass.sum() * -model.opt.gravity[2]
+    sites = [model.geom(f'{leg}_foot_sphere').id for leg in LEGS]
+    ground = model.geom('ground').id
+    body = model.body('BODY').id
+    # 力/力矩分量容差各为体重和对应力矩尺度的 1%，用初始机身离地高度作力臂。
+    base_tol = weight * 0.01 * np.r_[np.ones(3), np.full(3, motion.qpos[0, 2])]
+    knee = np.array([j.endswith('_LOW_joint') for j in JOINTS])
+    all_joints = np.ones(len(JOINTS), dtype=bool)
+    rows = []
+    com = []
+    momentum = []
+    momentum_map = np.empty((3, model.nv))
+    for pose, velocity in zip(motion.qpos, motion.qvel, strict=True):
+        data.qpos[:] = pose
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        com.append(data.subtree_com[body].copy())
+        mujoco.mj_angmomMat(model, data, momentum_map, body)
+        momentum.append(momentum_map @ velocity)
+    segment_stance = stance[:len(motion.times)]
+    segments = flight_checks(motion.times, np.asarray(com), np.asarray(momentum), segment_stance, model.opt.gravity)
+    if include_seam:
+        data.qpos[:] = next_pose
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        com.append(data.subtree_com[body].copy())
+    com_acc = np.diff(com, n=2, axis=0) / dt**2
+    for k in range(1, len(stance) - 1):
+        demand = required_force(model, data, poses, k, dt)
+        speed = data.qvel[6:]
+        moving = abs(speed) > 1e-5
+        dry = model.dof_frictionloss[6:]
+        demand[6:] += np.where(moving, dry * np.sign(speed), 0.)
+        static = np.where(moving, 0., dry)
+        active = np.asarray(sites)[stance[k]]
+        gaps = data.geom_xpos[active, 2] - model.geom_size[active, 0]
+        if np.any(abs(gaps) > 1e-4):
+            raise ValueError(f'第 {k} 帧支撑脚距地面超过 0.1 mm')
+        switch = np.any(stance[k-1:k+2] != stance[k])
+        inner = force_rays(model, data, active, ground, False)
+        load = minimum_load(inner, demand, limits, static, base_tol, all_joints)
+        lower = None
+        knee_lower = None
+        if load <= 1 + 1e-7:
+            status = 'ok'
+        else:
+            outer = force_rays(model, data, active, ground, True)
+            lower = minimum_load(outer, demand, limits, static, base_tol, all_joints)
+            if not np.isfinite(lower):
+                status = 'base'
+            elif lower > 1 + 1e-7:
+                status = 'motor'
+                knee_lower = minimum_load(outer, demand, limits, static, base_tol, knee)
+            else:
+                status = 'cone-boundary'
+        rows.append(dict(frame=k, t=motion.times[k], switch=switch, status=status, support=stance[k].sum(),
+                         load=load, lower=lower, knee=knee_lower, root_force=demand[:3].copy(),
+                         root_moment=demand[3:6].copy(), com_az=com_acc[k-1, 2]))
+    return rows, base_tol, segments
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--motion', type=Path, default=DEFAULT)
+    parser.add_argument('--frames', action='store_true', help='打印所有内部帧及接触切换标记')
+    parser.add_argument('--include-seam', action='store_true', help='额外检查相邻周期的接缝')
+    args = parser.parse_args()
+    rows, tol, segments = inspect(args.motion, include_seam=args.include_seam)
+    print(f'参考 {args.motion}\n浮动基逐轴平衡容差 {tol[0]:.3f} N / {tol[3]:.3f} N·m')
+    for name, subset in [('支撑', [r for r in rows if r['support'] and not r['switch']]),
+                         ('腾空', [r for r in rows if not r['support'] and not r['switch']]),
+                         ('切换附近（单列）', [r for r in rows if r['switch']])]:
+        print(name, len(subset), dict(Counter(r['status'] for r in subset)))
+    print('ok=存在限幅内力分配，base=接触力无法平衡机身，motor=力矩超限，cone-boundary=摩擦锥边界待定。')
+    motors = [r for r in rows if not r['switch'] and r['status'] == 'motor']
+    if motors:
+        worst = max(motors, key=lambda r: r['lower'])
+        print(f"支撑超限峰值 t={worst['t']:.3f}s，至少一台电机需额定上限的 {worst['lower']:.2f} 倍")
+    flight = [r for r in rows if not r['switch'] and not r['support']]
+    if flight:
+        az = np.array([r['com_az'] for r in flight])
+        print(f'腾空内部帧整机质心竖直加速度 min/mean/max={az.min():.2f}/{az.mean():.2f}/{az.max():.2f} m/s²')
+    for seg in segments:
+        print(f"连续离地采样 {seg['t0']:.3f}–{seg['t1']:.3f}s，质心相对端点弦线最高 "
+              f"{100*seg['observed_rise']:.1f} cm，同样时长的自由弹道要求 {100*seg['ballistic_rise']:.1f} cm。"
+              f"仅拟合这段质心的时长 {seg['duration']:.3f} → {seg['fit_duration']:.3f}s，"
+              f"拟合后 3D RMS={100*seg['fit_rms']:.2f} cm；刚体角动量逐轴极差 {seg['momentum_span'].round(3)} kg·m²/s")
+    if args.frames:
+        for r in rows:
+            print(f"{r['frame']:2} {r['t']:.3f}s feet={r['support']} switch={int(r['switch'])} "
+                  f"{r['status']:13} load_inner={r['load']:.3g} lower_outer={r['lower']} "
+                  f"knee_lower={r['knee']} base_Fz={r['root_force'][2]:.2f}N")
+
+
+if __name__ == '__main__':
+    main()

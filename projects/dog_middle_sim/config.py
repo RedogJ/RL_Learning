@@ -3,7 +3,8 @@ from dataclasses import dataclass, field
 import math
 from .tasks.standing.reward_cfg import RewardCfg
 
-TASK_NAMES = ("standing", "canter", "sideflip")
+SIDEFLIP_TASKS = ("sideflip", "sideflip_dynamics")
+TASK_NAMES = ("standing", "canter", *SIDEFLIP_TASKS)
 
 
 @dataclass
@@ -74,16 +75,16 @@ class Config:
     @classmethod
     def for_task(cls, task):
         cfg = cls(task=task, reward=reward_config(task)())
-        if task in ('canter', 'sideflip'):
+        if task == 'canter' or task in SIDEFLIP_TASKS:
             # 每个关节范围约 ±1.57 rad；相对默认角编码时覆盖整个行程。
             cfg.env.action_scale = math.pi
-        if task == 'sideflip':
+        if task in SIDEFLIP_TASKS:
             cfg.env.height_threshold = 0.15  # m；机身与当前参考帧的世界高度差。
         return cfg
 
 
 def reward_config(task):
-    if task == 'sideflip':
+    if task in SIDEFLIP_TASKS:
         from .tasks.sideflip.reward_cfg import RewardCfg as SideflipRewardCfg
         return SideflipRewardCfg
     if task == 'canter':

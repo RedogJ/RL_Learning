@@ -3,7 +3,7 @@ set -euo pipefail
 repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 mode="${1:-pd}"
 case "$mode" in
-    retarget|optimize-reference|reference|train|check|evaluate|play|pd|build|check-model)
+    retarget|optimize-reference|optimize-sideflip|check-dynamics|reference|train|check|evaluate|play|pd|build|check-model)
         if [[ $# -gt 0 ]]; then shift; fi ;;
     -*) mode=pd ;;
     *) printf '未知运行方式：%s\n' "$mode" >&2; exit 2 ;;

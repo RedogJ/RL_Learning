@@ -19,7 +19,7 @@ from .replay import Replay
 from .learner import fit_world,imagine,validate_world
 from .tasks.standing.task import StandingTask
 from .tasks.canter.task import CanterTask
-from .tasks.sideflip.task import SideflipTask
+from .tasks.sideflip.task import SideflipTask, DynamicsSideflipTask
 from .build_model import JOINTS,OUTPUT
 
 PROJECT=Path(__file__).resolve().parent
@@ -48,6 +48,8 @@ def save(run,payload):
 
 def make_task(cfg,env):
     fk=Kinematics(env.model).to(env.device)
+    if cfg.task == "sideflip_dynamics":
+        return DynamicsSideflipTask(cfg,env,fk)
     if cfg.task == "sideflip":
         return SideflipTask(cfg,env,fk)
     if cfg.task == "canter":

@@ -95,6 +95,20 @@ def main():
     torch.testing.assert_close(flip.termination(state, tick=apex), expected)
     torch.testing.assert_close(flip.termination(state, soft=True, tick=apex) > 0.5, expected)
     print('PASS：sideflip 独立参考、全周期参考位姿、15 cm 双向高度判定及软终止')
+    dynamics_cfg = Config.for_task('sideflip_dynamics')
+    dynamics_cfg.env.num_envs = 3
+    optimized = make_task(dynamics_cfg, flip_env)
+    assert optimized.motion_id != flip.motion_id and optimized.phase_count == 120
+    assert dynamics_cfg.env == flip_cfg.env and dynamics_cfg.reward == flip_cfg.reward
+    ticks = torch.arange(optimized.phase_count + 1)
+    assert not optimized.termination(optimized.reference_at(ticks), tick=ticks).any()
+    optimized.reset(flip_env, torch.ones_like(flip_env.steps, dtype=torch.bool), randomize=False)
+    torch.testing.assert_close(flip_env.state(), optimized.reference_at(optimized.clock(flip_env.steps)))
+    ticks = torch.tensor([0, 119, 120])
+    cmd = optimized.command(torch.zeros(3, 12), ticks)
+    torch.testing.assert_close(optimized.targets(cmd), optimized.reference_at(ticks+1)[:, 7:19],
+                               atol=3e-6, rtol=1e-5)
+    print('PASS：优化侧翻使用独立指纹；120 个控制相位、零相位重置及跨周期控制目标正确')
     if not args.skip_warp:
         gpu=Environment(replace(cfg.env,num_envs=4),'warp','cuda:0')
         mask=torch.ones(4,device='cuda:0',dtype=torch.bool)
