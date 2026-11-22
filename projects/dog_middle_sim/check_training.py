@@ -109,6 +109,18 @@ def main():
     torch.testing.assert_close(optimized.targets(cmd), optimized.reference_at(ticks+1)[:, 7:19],
                                atol=3e-6, rtol=1e-5)
     print('PASS：优化侧翻使用独立指纹；120 个控制相位、零相位重置及跨周期控制目标正确')
+    jump_cfg = Config.for_task('jump_forward_b')
+    jump_cfg.env.num_envs = 3
+    jump = make_task(jump_cfg, flip_env)
+    assert jump.motion_path.parent.name == 'go2_jump_forward_b_dynamics'
+    assert jump.phase_count == 103 and jump_cfg.env.height_threshold == 0.15
+    # 36 Hz 参考的周期并非整数个控制步，第一周期末的目标需要跨过接缝插值。
+    ticks = torch.tensor([jump.phase_count-2, jump.phase_count-1, jump.phase_count])
+    following = jump.reference_at(ticks+1)
+    command = jump.command(torch.zeros(3, 12), ticks)
+    torch.testing.assert_close(jump.targets(command), following[:, 7:19], atol=3e-6, rtol=1e-5)
+    assert not jump.termination(following, tick=ticks+1).any()
+    print('PASS：前跳 B 使用动力学参考，跨接缝的残差目标和终止判定正确')
     if not args.skip_warp:
         gpu=Environment(replace(cfg.env,num_envs=4),'warp','cuda:0')
         mask=torch.ones(4,device='cuda:0',dtype=torch.bool)

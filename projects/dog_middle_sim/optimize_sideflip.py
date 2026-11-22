@@ -1,4 +1,4 @@
-"""在固定接触顺序下调整 middle 侧翻的全身姿态、时序和足底力。"""
+"""在给定接触时序下联合优化 middle 的全身姿态和足底力，支持侧翻与周期连续跳。"""
 import argparse
 import hashlib
 import json
@@ -13,28 +13,42 @@ from scipy.spatial import ConvexHull
 
 from .build_model import JOINTS, LEGS, OUTPUT
 from .check_dynamics import DEFAULT, inspect, required_force
+from .config import EnvCfg
 from .reference import Motion
 from .retarget import rotation, quaternion
 
 
 class Sideflip:
-    def __init__(self, source, flight_intervals):
+    def __init__(self, source, flight_intervals, *, jump_fps=None):
         self.motion = motion = Motion(source)
         with np.load(source, allow_pickle=False) as f:
             self.archive = dict(f)
         support = self.archive['stance']
-        air = np.flatnonzero(~support.any(axis=1))
-        if (len(air) < 3 or np.any(np.diff(air) != 1) or air[0] < 2 or air[-1] >= len(support)-2
-                or not support[support.any(axis=1)].all()):
-            raise ValueError('需要四脚支撑、一次完整腾空、四脚落地的侧翻参考')
-        if flight_intervals < 3:
-            raise ValueError('腾空段至少需要三个时间间隔')
-        self.dt = 1/motion.fps
-        self.phase = np.r_[np.arange(air[0]), np.linspace(air[0], air[-1], flight_intervals+1),
-                           np.arange(air[-1]+1, len(support))]
-        self.air = np.arange(air[0], air[0]+flight_intervals+1)
-        self.stance = support[np.rint(self.phase).astype(int)]
-        self.seed = np.stack([motion.sample(float(i*self.dt), loop=False)[0] for i in self.phase])
+        self.periodic_jump = jump_fps is not None
+        self.control = EnvCfg()
+        if self.periodic_jump:
+            if not 0 < jump_fps <= self.control.control_hz or not np.isfinite(jump_fps):
+                raise ValueError('连续跳求解帧率应在 (0, 控制频率] 内')
+            # 在较慢的物理时间轴上保留所有原始相位及逐足支撑切换。
+            self.dt = 1 / jump_fps
+            self.phase = np.arange(len(support))
+        else:
+            air = np.flatnonzero(~support.any(axis=1))
+            if (len(air) < 3 or np.any(np.diff(air) != 1) or air[0] < 2 or air[-1] >= len(support)-2
+                    or not support[support.any(axis=1)].all()):
+                raise ValueError('需要四脚支撑、一次完整腾空、四脚落地的侧翻参考')
+            if flight_intervals < 3:
+                raise ValueError('腾空段至少需要三个时间间隔')
+            self.dt = 1/motion.fps
+            self.phase = np.r_[np.arange(air[0]), np.linspace(air[0], air[-1], flight_intervals+1),
+                               np.arange(air[-1]+1, len(support))]
+        self.output_stance = support[np.rint(self.phase).astype(int)]
+        self.stance = self.output_stance
+        self.seed = np.stack([motion.sample(float(i/motion.fps), loop=False)[0] for i in self.phase])
+        self.output_seed = self.seed
+        if self.periodic_jump:
+            self.seed = np.vstack([self.seed, self.next_cycle(self.seed[1])])
+            self.stance = np.vstack([self.stance, self.stance[1]])
         self.model = m = mujoco.MjModel.from_xml_path(str(OUTPUT))
         # 地面力是优化变量，此处只从 MuJoCo 提取惯性、偏置和被动力。
         m.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_CONTACT.value
@@ -70,11 +84,19 @@ class Sideflip:
         return np.array([self.data.geom_xpos[g, 2] + np.min(v @ self.data.geom_xmat[g].reshape(3, 3)[2])
                          for g, v in self.meshes.items()])
 
+    def next_cycle(self, pose):
+        result = pose.copy()
+        result[:3] = self.motion.delta_R.apply(pose[:3]) + self.motion.delta_translation
+        result[3:7] = quaternion(self.motion.delta_R * rotation(pose[3:7]))
+        return result
+
     def poses_for(self, x):
         poses = self.seed.copy()
         for k in range(1, len(poses)-1):
             i = self.offset[k-1]
             mujoco.mj_integratePos(self.model, poses[k], self.ranges*x[i:i+18], 1.)
+        if self.periodic_jump:
+            poses[-1] = self.next_cycle(poses[1])
         return poses
 
     def demand(self, q, f, k):
@@ -104,6 +126,20 @@ class Sideflip:
                  np.maximum(angle-self.bounds[:, 1], 0)/.0001,
                  np.maximum(abs(speed)-self.vmax, 0)/.01,
                  x[1], 3*(x[0]-2*x[1]+x[2]), .02*force.ravel()/10]
+        if self.periodic_jump:
+            # 当前控制区间末端的参考目标，含跨周期的下一帧；电机无速度前馈。
+            t = k*self.dt
+            frac = ((np.floor(t*self.control.control_hz+1e-9)+1)/self.control.control_hz-t)/self.dt
+            target = angle + frac*(q[2, 7:]-angle)
+            pd_bounds = np.clip(target[:, None]+np.array([-1., 1.])*self.control.residual_scale,
+                                self.bounds[:, :1], self.bounds[:, 1:])
+            torque = self.control.kp*(pd_bounds-angle[:, None])-self.control.kd*self.data.qvel[6:, None]
+            torque = np.clip(torque, -self.limits[:, None], self.limits[:, None])
+            # 以 80% 的模型力矩上限求解，保留额外跟踪余量。
+            dry = self.model.dof_frictionloss[6:]
+            parts.extend([np.maximum(abs(r[6:])+dry-.80*self.limits, 0)/.02,
+                          np.maximum(torque[:, 0]-r[6:]+dry, 0)/.02,
+                          np.maximum(r[6:]-torque[:, 1]+dry, 0)/.02])
         return np.concatenate(parts)
 
     def evaluate(self, x, derivatives=False):
@@ -113,6 +149,8 @@ class Sideflip:
         offsets = np.zeros((len(poses), 18))
         for k, i in enumerate(self.offset[:-1], 1):
             offsets[k] = x[i:i+18]
+        if self.periodic_jump:
+            offsets[-1] = offsets[1]
         for k in range(1, len(poses)-1):
             start, stop = self.offset[k-1:k+1]
             f = 10*x[start+18:stop].reshape(-1, 3)
@@ -126,6 +164,9 @@ class Sideflip:
             cols, values = [], []
             for j in range(3):
                 index = k-1+j
+                wrapped = self.periodic_jump and index == len(poses)-1
+                if wrapped:
+                    index = 1
                 if index == 0 or index == len(poses)-1:
                     continue
                 base = q[j].copy()
@@ -133,6 +174,8 @@ class Sideflip:
                     v[j, h] += eps
                     q[j] = self.seed[index]
                     mujoco.mj_integratePos(self.model, q[j], self.ranges*v[j], 1.)
+                    if wrapped:
+                        q[j] = self.next_cycle(q[j])
                     values.append((self.node(q, v, k, f)-r)/eps)
                     cols.append(self.offset[index-1]+h)
                     v[j, h] -= eps
@@ -155,12 +198,13 @@ class Sideflip:
             if st.any():
                 a, b = self.offset[k-1:k+1]
                 x[a+20:b:3] = self.model.body_mass.sum()*9.81/(10*st.sum())
-        # 接缝处的周期差分由前后两侧共同决定。冻结这两帧的位姿，保存已验证的接缝。
+        # 连续跳固定接缝本身，两侧邻帧参与优化。侧翻沿用已验证的接缝邻帧。
         free = np.ones(len(x), dtype=bool)
-        for i in (self.offset[0], self.offset[-2]):
+        fixed = (self.offset[-2],) if self.periodic_jump else (self.offset[0], self.offset[-2])
+        for i in fixed:
             free[i:i+18] = False
         damping = 1.
-        for it in range(60):
+        for it in range(160 if self.periodic_jump else 60):
             r, j = self.evaluate(x, True)
             cost = r@r
             print(f'迭代 {it:2d}  加权残差平方和 {cost:.5g}', flush=True)
@@ -186,7 +230,8 @@ class Sideflip:
             damping = max(.01, damping*.5) if alpha >= .5 else damping*2
             if cost-rr@rr < 1.e-5*(1+cost):
                 break
-        return self.poses_for(x)
+        poses = self.poses_for(x)
+        return poses[:-1] if self.periodic_jump else poses
 
     def write(self, poses, dest, source):
         motion = self.motion
@@ -220,18 +265,20 @@ class Sideflip:
         targets[:, :, 2] -= m.geom_size[self.feet, 0]
         times = np.arange(len(poses))*self.dt
         np.savez_compressed(dest/'motion.npz', qpos=poses, qvel=vel, joint_names=np.array(JOINTS),
-                            times=times, fps=motion.fps, target_feet=targets, actual_feet=actual,
-                            foot_ground_height=low, stance=self.stance, relative_feet_body=rel,
-                            phase_height=interp(self.archive['phase_height']), root_reference=self.seed[:, :7])
+                            times=times, fps=1/self.dt, target_feet=targets, actual_feet=actual,
+                            foot_ground_height=low, stance=self.output_stance, relative_feet_body=rel,
+                            phase_height=interp(self.archive['phase_height']), root_reference=self.output_seed[:, :7])
         meta = {k:v for k,v in motion.metadata.items() if k not in ('before','after','solver_iterations')}
-        meta.update(frames=len(times), duration_seconds=times[-1], seed_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        meta.update(frames=len(times), fps=1/self.dt, duration_seconds=times[-1], seed_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                     dynamics_method='full_body_three_frame_collocation', original_frame_at_node=self.phase.tolist())
         (dest/'clip.json').write_text(json.dumps(meta, indent=2, ensure_ascii=False)+'\n')
         rows, _, seg = inspect(dest/'motion.npz', include_seam=True)
         bad = [(r['frame'], r['status']) for r in rows if r['status'] != 'ok']
         speed_ratio = np.max(abs(np.diff(poses[:, 7:], axis=0))/(self.dt*self.vmax))
-        print(f'未通过帧 {bad}，最低碰撞几何 {min(ground):.6f} m，速度限值占比 {speed_ratio:.3f}，'
-              f'弹道高度 {seg[0]["observed_rise"]:.4f}/{seg[0]["ballistic_rise"]:.4f} m', flush=True)
+        print(f'未通过帧 {bad}，最低碰撞几何 {min(ground):.6f} m，速度限值占比 {speed_ratio:.3f}', flush=True)
+        for i, flight in enumerate(seg, 1):
+            print(f'腾空 {i} 质心相对端点连线的高度 {flight["observed_rise"]:.4f} m，'
+                  f'同时间自由弹道 {flight["ballistic_rise"]:.4f} m')
         if bad or min(ground) < -.0001 or speed_ratio > 1+1e-5 or np.any(
                 (poses[:, 7:] < self.bounds[:, 0]-1e-5) | (poses[:, 7:] > self.bounds[:, 1]+1e-5)):
             raise RuntimeError('候选未通过离散动力学或几何检查')
@@ -239,13 +286,18 @@ class Sideflip:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--motion', type=Path, default=DEFAULT)
-    parser.add_argument('--output', type=Path, default=DEFAULT.parent.with_name('go2_sideflip_left_dynamics'))
+    parser.add_argument('--motion', type=Path)
+    parser.add_argument('--output', type=Path)
     parser.add_argument('--flight-intervals', type=int, default=12, help='首末离地采样之间的时间间隔数')
+    parser.add_argument('--jump-fps', type=float, help='连续跳模式：保留逐足接触相位，以指定帧率优化整段和循环接缝')
     args = parser.parse_args()
+    if args.jump_fps is not None and (args.motion is None or args.output is None):
+        parser.error('连续跳模式需指定 --motion 和 --output')
+    args.motion = args.motion or DEFAULT
+    args.output = args.output or DEFAULT.parent.with_name('go2_sideflip_left_dynamics')
     if args.output.exists():
         parser.error('请选择尚不存在的独立输出目录')
-    problem = Sideflip(args.motion, args.flight_intervals)
+    problem = Sideflip(args.motion, args.flight_intervals, jump_fps=args.jump_fps)
     poses = problem.solve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.output.parent) as staging:

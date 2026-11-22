@@ -53,6 +53,34 @@ bash run.sh middle optimize-reference --motion "$base/${motion}_knee/motion.npz"
 bash run.sh middle reference --motion "$base/${motion}_layout/motion.npz" --speed 0.3
 ```
 
+## 连续前跳 B
+
+`go2_jump_forward_b/motion.npz` 是 Kine2Go 的 `solo8_jump_forward_b` 到 middle 的运动学参考。采用源片段 `[37, 112)`，保留三次起跳和落地。75 个采样点，60 Hz，每周期 1.233 s，水平净位移约 0.68 m。四足支撑标记来自映射后的源足底高度。
+
+```bash
+bash run.sh middle retarget \
+  --source projects/go2_mujoco_mimic/data/kine2go/solo8_jump_forward_b/motion.npy \
+  --frames 37 112 --knee-weight 0.08 --layout-weight 25 --max-iterations 500 \
+  --output projects/dog_middle_sim/data/go2_jump_forward_b
+bash run.sh middle reference --motion projects/dog_middle_sim/data/go2_jump_forward_b/motion.npz --speed 0.5
+```
+
+当前参考用于查看形态和节奏。含接缝的 74 个动力学检查点中有 13 个通过。三次腾空的质心分别高出首末连线约 10–11 cm，而当前时长对应的自由弹道只允许约 3–4 cm。
+
+### 前跳 B 动力学参考
+
+`go2_jump_forward_b_dynamics` 从上述运动学参考求解。三跳及逐脚支撑顺序沿用原片段，75 个采样点按 36 Hz 播放，一个周期 2.056 s，前进约 0.68 m。求解器同时调整机身、关节和支撑力，按模型电机力矩上限的 80% 设置优化目标，并考虑当前 50 Hz 残差 PD 的目标角范围。含接缝的 74 个节点均通过独立的浮动基和电机限幅检查。这个结果描述离散参考的可行性，闭环策略的跟踪效果需另行验证。
+
+```bash
+base=projects/dog_middle_sim/data
+bash run.sh middle reference --motion "$base/go2_jump_forward_b_dynamics/motion.npz" --speed 0.5
+bash run.sh middle check-dynamics --motion "$base/go2_jump_forward_b_dynamics/motion.npz" --include-seam
+
+# 重建到一个新目录，保留已有参考
+bash run.sh middle optimize-jump --jump-fps 36 --motion "$base/go2_jump_forward_b/motion.npz" \
+  --output "$base/go2_jump_forward_b_rebuild"
+```
+
 ## motion.npz 格式
 
 读取使用 `np.load(path, allow_pickle=False)`。

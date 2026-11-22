@@ -3,6 +3,9 @@ set -euo pipefail
 repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 mode="${1:-pd}"
 case "$mode" in
+    optimize-jump)
+        shift
+        exec bash "$repo_dir/projects/dog_middle_sim/run_gpu.sh" optimize-sideflip --jump-fps 36 "$@" ;;
     retarget|optimize-reference|optimize-sideflip|check-dynamics|reference|train|check|evaluate|play|pd|build|check-model)
         if [[ $# -gt 0 ]]; then shift; fi ;;
     -*) mode=pd ;;
