@@ -2,6 +2,7 @@
 import argparse
 import json
 import hashlib
+import math
 import time
 import mujoco
 import torch
@@ -46,11 +47,15 @@ def main():
     parser.add_argument('--checkpoint',default='latest')
     parser.add_argument('--headless',action='store_true')
     parser.add_argument('--seconds',type=float,default=10)
+    parser.add_argument('--speed',type=float,default=1.0,
+                        help='GUI 播放倍速；0.5 为半速，2 为双倍速')
     parser.add_argument('--output',help='保存评估 JSON')
     parser.add_argument('--random-reset',action='store_true')
     parser.add_argument('--show-reference',action='store_true',
                         help='叠加半透明蓝色参考模型，与策略共用参考时钟及世界坐标')
     args=parser.parse_args()
+    if not math.isfinite(args.speed) or args.speed <= 0:
+        parser.error('--speed 必须是有限正数')
     torch.set_num_threads(2)
     path=resolve_checkpoint(args.checkpoint,args.task or 'standing')
     cp=torch.load(path,map_location='cpu',weights_only=False)
@@ -76,9 +81,15 @@ def main():
     viewer=None
     mouse=None
     overlay=None
+    paused=[False]
     if not args.headless:
         from mujoco import viewer as mj_viewer
-        viewer=mj_viewer.launch_passive(env.model,env.cpu_data[0])
+        def on_key(key):
+            if key == 32:
+                paused[0]=not paused[0]
+                print('回放已暂停' if paused[0] else '回放继续',flush=True)
+
+        viewer=mj_viewer.launch_passive(env.model,env.cpu_data[0],key_callback=on_key)
         viewer.cam.lookat[:]=(0,-0.05,0.1);viewer.cam.distance=1.8
         if task.motion_id is not None:
             viewer.cam.type=mujoco.mjtCamera.mjCAMERA_TRACKING
@@ -89,6 +100,7 @@ def main():
         if args.show_reference:
             overlay=ReferenceOverlay(env.model,env.qids_np)
             print('蓝色半透明模型为训练参考；按同一时刻、同一世界坐标叠加。',flush=True)
+        print('空格暂停/继续；左键旋转、右键平移、滚轮缩放；关窗退出。',flush=True)
     try:
         with torch.no_grad():
             total_steps=0
@@ -97,6 +109,9 @@ def main():
                 if overlay:
                     overlay.update(viewer,task.reference_at(task.clock(env.steps)))
                 if mouse:mouse.sync()
+                if paused[0]:
+                    time.sleep(1/60)
+                    continue
                 state=env.state();previous_action=env.last_action.clone()
                 tick=task.clock(env.steps.clone())
                 action=task.command(actor(env.history,task.goal(state,tick)),tick)
@@ -112,7 +127,7 @@ def main():
                     reward_sum=0.0;elapsed=0.0
                     task.reset(env,mask,randomize=args.random_reset)
                 if viewer:
-                    time.sleep(max(0,env.dt-(time.monotonic()-begin)))
+                    time.sleep(max(0,env.dt/args.speed-(time.monotonic()-begin)))
     finally:
         if viewer:viewer.close()
     result={'checkpoint':str(path),'cycle':cp['cycle'],'fallen':fallen,'simulated_seconds':total_steps*env.dt,

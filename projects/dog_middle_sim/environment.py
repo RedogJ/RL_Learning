@@ -148,7 +148,10 @@ class Environment:
             self.history.copy_(torch.where(mask[:,None,None],obs[:,None,:],self.history))
 
     @torch.no_grad()
-    def step(self, action):
+    def step(self, action, *, substep_callback=None):
+        """CPU diagnostics may observe each completed physics step (read-only)."""
+        if substep_callback is not None and self.backend != 'cpu':
+            raise ValueError('substep_callback is supported only by the CPU backend')
         with self.stream():
             if self.backend=='warp':action.record_stream(self.torch_stream)
             action = action.detach().clamp(-1,1)
@@ -166,6 +169,8 @@ class Environment:
                         torque=self.cfg.kp*(targets_cpu[i]-d.qpos[self.qids_np])-self.cfg.kd*d.qvel[self.vids_np]
                         d.ctrl[:]=np.clip(torque, *self.model.actuator_ctrlrange.T)
                         mujoco.mj_step(self.model,d)
+                        if substep_callback is not None:
+                            substep_callback(i,d,targets_cpu[i],torque)
                     mujoco.mj_forward(self.model,d)
             self.steps += 1
             self.last_action.copy_(action)

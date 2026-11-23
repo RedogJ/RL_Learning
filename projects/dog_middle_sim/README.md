@@ -72,6 +72,25 @@ bash run.sh middle train --task jump_forward_b --resume latest --cycles 500 --ru
 
 前跳的奖励权重和尺度可在 [reward_cfg.py](tasks/jump_forward_b/reward_cfg.py) 中独立调整。初值沿用 middle 的运动跟踪奖励。
 
+## 策略关节力矩诊断
+
+`check-dynamics` 检查参考轨迹的逆动力学可行性；`diagnose-torque` 则实际回放 checkpoint，记录策略闭环控制的力矩，两者不能混用。
+
+```bash
+bash run.sh middle diagnose-torque --task jump_forward_b --checkpoint latest --seconds 10
+```
+
+使用原生 MuJoCo CPU 和确定性 Actor，与 `play` 相同的目标角、PD 控制及 fallen/timeout 重置规则。默认从第 0 帧开始，`--random-reset --seed 123` 可检查随机起始相位。`--seconds` 是累计仿真时间，不受回放倍速影响。
+
+按每个物理步（默认 500 Hz）记录限幅前 PD 力矩、实际关节电机力矩和关节状态；不包含被动力矩、接触力矩，也不是实机电机测量。结果保存在 checkpoint 同级新建的 `torque_cycle<轮数>_<北京时间>/`，不覆盖权重：
+
+- `torques.png`：12 关节曲线；灰色为限幅前 PD，蓝色为实际电机力矩，红虚线为模型限幅，竖点线为重置。
+- `joints.csv`：峰值、RMS、PD 请求峰值、限幅比例、接近限幅比例。
+- `trace.csv` / `trace.npz`：逐物理步完整记录。
+- `summary.json`：采样设置、任务与检查点、回合结束原因和各关节统计。
+
+限幅比例是 PD 请求超过模型电机上限的物理步占比；接近限幅指实际力矩达到上限的 99%。本模型单位传动下，会校验实际关节电机力矩与控制值一致。诊断不会关闭失败重置、调节增益或改变训练配置。
+
 ## 启动
 
 所有命令从 RL_Learning 根目录执行，全部通过 Docker 使用 `isaaclab-base:local`。

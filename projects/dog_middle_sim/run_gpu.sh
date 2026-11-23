@@ -14,10 +14,11 @@ case "$mode" in
     optimize-reference) module=dog_middle_sim.optimize_reference ;;
     optimize-sideflip) module=dog_middle_sim.optimize_sideflip ;;
     check-dynamics) module=dog_middle_sim.check_dynamics ;;
+    diagnose-torque) module=dog_middle_sim.diagnose_torque ;;
     retarget) module=dog_middle_sim.retarget ;;
     build) module=dog_middle_sim.build_model ;;
     check-model) module=dog_middle_sim.check_model ;;
-    *) printf '用法：bash run_gpu.sh [train|play|evaluate|check|pd|reference|retarget|optimize-reference|optimize-sideflip|check-dynamics|build|check-model] [参数]\n' >&2; exit 2 ;;
+    *) printf '用法：bash run_gpu.sh [train|play|evaluate|check|pd|reference|retarget|optimize-reference|optimize-sideflip|check-dynamics|diagnose-torque|build|check-model] [参数]\n' >&2; exit 2 ;;
 esac
 mkdir -p "$project/logs" "$project/.cache/warp"
 args=("$@")
