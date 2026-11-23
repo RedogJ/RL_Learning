@@ -16,16 +16,20 @@ from .check_dynamics import DEFAULT, inspect, required_force
 from .config import EnvCfg
 from .reference import Motion
 from .retarget import rotation, quaternion
+from .vertical_vmc import VerticalLimits, com_positions, plan_vertical, inspect_vertical
 
 
 class Sideflip:
-    def __init__(self, source, flight_intervals, *, jump_fps=None):
+    def __init__(self, source, flight_intervals, *, jump_fps=None, vertical_limits=None):
         self.motion = motion = Motion(source)
         with np.load(source, allow_pickle=False) as f:
             self.archive = dict(f)
         support = self.archive['stance']
         self.periodic_jump = jump_fps is not None
         self.control = EnvCfg()
+        self.vertical_limits = vertical_limits
+        if vertical_limits is not None and not self.periodic_jump:
+            raise ValueError("竖直 VMC 限制需要连续跳模式 --jump-fps")
         if self.periodic_jump:
             if not 0 < jump_fps <= self.control.control_hz or not np.isfinite(jump_fps):
                 raise ValueError('连续跳求解帧率应在 (0, 控制频率] 内')
@@ -51,10 +55,18 @@ class Sideflip:
         self.output_stance = support[np.rint(self.phase).astype(int)]
         self.stance = self.output_stance
         self.seed = np.stack([motion.sample(float(i/motion.fps), loop=False)[0] for i in self.phase])
-        if self.periodic_jump:
+        if self.periodic_jump and vertical_limits is None:
             # 平滑起跳加速段机身高度，避免竖直加速度和地反力突刺
             for s, e in [(1, 5), (25, 30), (50, 55)]:
                 self.smooth_takeoff_z(s, e)
+        self.vmc_z = self.vmc_force_bw = None
+        if vertical_limits is not None:
+            planner_model = mujoco.MjModel.from_xml_path(str(OUTPUT))
+            self.vmc_z, self.vmc_force_bw = plan_vertical(
+                planner_model, self.seed, self.output_stance, self.dt, vertical_limits)
+            self.seed[:, 2] += self.vmc_z-com_positions(planner_model, self.seed)[:, 2]
+            print(f'竖直 VMC 规划：总支撑力峰值 {max(self.vmc_force_bw):.3f} BW，'
+                  f'上限 {vertical_limits.max_force_bw:.3f} BW', flush=True)
         self.output_seed = self.seed.copy()
         if self.periodic_jump:
             self.seed = np.vstack([self.seed, self.next_cycle(self.seed[1])])
@@ -178,6 +190,14 @@ class Sideflip:
             parts.extend([np.maximum(abs(r[6:])+dry-.80*self.limits, 0)/motor_scale,
                           np.maximum(torque[:, 0]-r[6:]+dry, 0)/motor_scale,
                           np.maximum(r[6:]-torque[:, 1]+dry, 0)/motor_scale])
+        if self.vertical_limits is not None:
+            # Fz = m(g+az_com)：约束整机质心，而非仅平滑 root 高度初值。
+            # 全身动力学仍负责水平、角动量、逐足摩擦锥和电机约束。
+            mujoco.mj_comPos(self.model, self.data)
+            com_z = self.data.subtree_com[self.model.body('BODY').id, 2]
+            weight = float(self.model.body_mass.sum())*(-self.model.opt.gravity[2])
+            parts.extend([np.array([(com_z-self.vmc_z[k])/.00005]),
+                          np.array([(force[:, 2].sum()-weight*self.vmc_force_bw[k])/.10])])
         return np.concatenate(parts)
 
     def evaluate(self, x, derivatives=False):
@@ -235,7 +255,8 @@ class Sideflip:
             st = self.stance[k]
             if st.any():
                 a, b = self.offset[k-1:k+1]
-                x[a+20:b:3] = self.model.body_mass.sum()*9.81/(10*st.sum())
+                scale = self.vmc_force_bw[k] if self.vertical_limits is not None else 1.
+                x[a+20:b:3] = scale*self.model.body_mass.sum()*9.81/(10*st.sum())
         # 连续跳固定接缝本身，两侧邻帧参与优化。侧翻沿用已验证的接缝邻帧。
         free = np.ones(len(x), dtype=bool)
         fixed = (self.offset[-2],) if self.periodic_jump else (self.offset[0], self.offset[-2])
@@ -309,6 +330,16 @@ class Sideflip:
         meta = {k:v for k,v in motion.metadata.items() if k not in ('before','after','solver_iterations')}
         meta.update(frames=len(times), fps=1/self.dt, duration_seconds=times[-1], seed_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                     dynamics_method='full_body_three_frame_collocation', original_frame_at_node=self.phase.tolist())
+        if self.vertical_limits is not None:
+            report = inspect_vertical(m, poses, self.output_stance, self.dt, self.vertical_limits)
+            meta['vertical_vmc'] = {key: report[key] for key in (
+                'method', 'max_force_limit_bw', 'max_force_rate_limit_bw_s',
+                'max_force_bw', 'max_force_rate_bw_s', 'passed')}
+            (dest/'vertical_vmc.json').write_text(json.dumps(report, indent=2)+'\n')
+            print(f"竖直 VMC 复核：峰值 {report['max_force_bw']:.4f} BW，"
+                  f"变化率 {report['max_force_rate_bw_s']:.4f} BW/s，通过={report['passed']}", flush=True)
+            if not report['passed']:
+                raise RuntimeError('候选未通过竖直 VMC 支撑力与变化率检查')
         (dest/'clip.json').write_text(json.dumps(meta, indent=2, ensure_ascii=False)+'\n')
         rows, _, seg = inspect(dest/'motion.npz', include_seam=True)
         bad = [(r['frame'], r['status']) for r in rows if r['status'] != 'ok']
@@ -328,14 +359,24 @@ def main():
     parser.add_argument('--output', type=Path)
     parser.add_argument('--flight-intervals', type=int, default=12, help='首末离地采样之间的时间间隔数')
     parser.add_argument('--jump-fps', type=float, help='连续跳模式：保留逐足接触相位，以指定帧率优化整段和循环接缝')
+    parser.add_argument('--vmc-max-force-bw', type=float, help='整机竖直总支撑力上限，单位体重；启用 VMC 规划')
+    parser.add_argument('--vmc-max-force-rate-bw-s', type=float, default=30., help='竖直总支撑力变化率上限，默认 30 BW/s')
     args = parser.parse_args()
+    vertical_limits = None
+    if args.vmc_max_force_bw is not None:
+        if args.jump_fps is None:
+            parser.error('竖直 VMC 需要 --jump-fps')
+        try:
+            vertical_limits = VerticalLimits(args.vmc_max_force_bw, args.vmc_max_force_rate_bw_s)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.jump_fps is not None and (args.motion is None or args.output is None):
         parser.error('连续跳模式需指定 --motion 和 --output')
     args.motion = args.motion or DEFAULT
     args.output = args.output or DEFAULT.parent.with_name('go2_sideflip_left_dynamics')
     if args.output.exists():
         parser.error('请选择尚不存在的独立输出目录')
-    problem = Sideflip(args.motion, args.flight_intervals, jump_fps=args.jump_fps)
+    problem = Sideflip(args.motion, args.flight_intervals, jump_fps=args.jump_fps, vertical_limits=vertical_limits)
     poses = problem.solve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.output.parent) as staging:
