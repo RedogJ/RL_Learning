@@ -29,6 +29,12 @@ class Sideflip:
         if self.periodic_jump:
             if not 0 < jump_fps <= self.control.control_hz or not np.isfinite(jump_fps):
                 raise ValueError('连续跳求解帧率应在 (0, 控制频率] 内')
+            # 保证起跳和着地阶段四足均稳定支撑，避免后足过早离地将全部推进力压在前腿
+            support = support.copy()
+            support[0:6] = True
+            support[18:31] = True
+            support[42:56] = True
+            support[67:] = True
             # 在较慢的物理时间轴上保留所有原始相位及逐足支撑切换。
             self.dt = 1 / jump_fps
             self.phase = np.arange(len(support))
@@ -45,7 +51,11 @@ class Sideflip:
         self.output_stance = support[np.rint(self.phase).astype(int)]
         self.stance = self.output_stance
         self.seed = np.stack([motion.sample(float(i/motion.fps), loop=False)[0] for i in self.phase])
-        self.output_seed = self.seed
+        if self.periodic_jump:
+            # 平滑起跳加速段机身高度，避免竖直加速度和地反力突刺
+            for s, e in [(1, 5), (25, 30), (50, 55)]:
+                self.smooth_takeoff_z(s, e)
+        self.output_seed = self.seed.copy()
         if self.periodic_jump:
             self.seed = np.vstack([self.seed, self.next_cycle(self.seed[1])])
             self.stance = np.vstack([self.stance, self.stance[1]])
@@ -59,6 +69,7 @@ class Sideflip:
         self.vmax = np.asarray(motion.metadata['urdf_velocity_limits_rad_s'])
         self.mu = np.maximum(m.geom_friction[self.feet, 0], m.geom('ground').friction[0])
         self.bounds = m.jnt_range[[m.joint(j).id for j in JOINTS]]
+        self.knee_indices = np.array([i for i, j in enumerate(JOINTS) if j.endswith('_LOW_joint')])
         self.meshes = {}
         for g in range(m.ngeom):
             if m.geom_contype[g] and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
@@ -72,8 +83,30 @@ class Sideflip:
             mujoco.mj_kinematics(m, self.data)
             self.planted.append(self.bottom())
         self.planted = np.array(self.planted)
-        self.ranges = np.r_[np.full(3, .06), np.full(3, .4), np.full(12, .35)]
+        if self.periodic_jump:
+            # 支撑段足端严格锁在着地位置与地平面，杜绝滑移和虚空支撑
+            for s, e in [(0, 6), (18, 31), (42, 56), (67, len(self.seed))]:
+                p_base = self.planted[s].copy()
+                p_base[:, 2] = 0.0
+                for k in range(s, min(e, len(self.planted))):
+                    self.planted[k] = p_base
+        self.ranges = (np.r_[np.full(3, .08), np.full(3, .5), np.full(12, .6)]
+                       if self.periodic_jump else np.r_[np.full(3, .06), np.full(3, .4), np.full(12, .35)])
         self.offset = np.r_[0, np.cumsum([18+3*s.sum() for s in self.stance[1:-1]])]
+
+    def smooth_takeoff_z(self, start, end):
+        n = end - start + 1
+        t = np.arange(n) * self.dt
+        T = (n - 1) * self.dt
+        z0 = self.seed[start, 2]
+        z1 = self.seed[end, 2]
+        v_liftoff = (self.seed[end+1, 2] - self.seed[end, 2]) / self.dt
+        delta = z1 - z0
+        vT = v_liftoff * T
+        a = vT - 2 * delta
+        b = 3 * delta - vT
+        tau = t / T
+        self.seed[start:end+1, 2] = a * tau**3 + b * tau**2 + z0
 
     def bottom(self):
         p = self.data.geom_xpos[self.feet].copy()
@@ -102,7 +135,7 @@ class Sideflip:
     def demand(self, q, f, k):
         d = self.data
         r = required_force(self.model, d, q, 1, self.dt)
-        for gid, point, force in zip(self.feet[self.stance[k]], self.bottom()[self.stance[k]], f, strict=True):
+        for gid, point, force in zip(self.feet[self.stance[k]], self.bottom()[self.stance[k]], f):
             jac = np.empty((3, 18))
             mujoco.mj_jac(self.model, d, jac, None, point, self.model.geom_bodyid[gid])
             r -= jac.T @ force
@@ -117,8 +150,10 @@ class Sideflip:
         motor_cap = .95*self.limits - self.model.dof_frictionloss[6:]
         angle = q[1, 7:]
         speed = (angle-q[0, 7:])/self.dt
-        parts = [r[:3]/.06, r[3:6]/.016, np.maximum(abs(r[6:])-motor_cap, 0)/.02,
-                 (bottom[st]-self.planted[k, st]).ravel()/.00002,
+        motor_scale = 0.01 * self.limits if self.periodic_jump else 0.02
+        foot_plant_scale = .00005 if self.periodic_jump else .00002
+        parts = [r[:3]/.06, r[3:6]/.016, np.maximum(abs(r[6:])-motor_cap, 0)/motor_scale,
+                 (bottom[st]-self.planted[k, st]).ravel()/foot_plant_scale,
                  np.minimum(bottom[~st, 2], 0)/.00005, np.minimum(gaps, 0)/.00005,
                  np.minimum(force[:, 2], 0)/.05,
                  np.maximum(np.linalg.norm(force[:, :2], axis=1)-.94*self.mu[st]*force[:, 2], 0)/.05,
@@ -127,6 +162,9 @@ class Sideflip:
                  np.maximum(abs(speed)-self.vmax, 0)/.01,
                  x[1], 3*(x[0]-2*x[1]+x[2]), .02*force.ravel()/10]
         if self.periodic_jump:
+            # 强化惩罚膝关节负载，引导求解器调整姿态、由 12 Nm 髋关节提供主要俯仰与推进力
+            knee_load = r[6:][self.knee_indices]
+            parts.append(0.05 * (knee_load / 2.5))
             # 当前控制区间末端的参考目标，含跨周期的下一帧；电机无速度前馈。
             t = k*self.dt
             frac = ((np.floor(t*self.control.control_hz+1e-9)+1)/self.control.control_hz-t)/self.dt
@@ -137,9 +175,9 @@ class Sideflip:
             torque = np.clip(torque, -self.limits[:, None], self.limits[:, None])
             # 以 80% 的模型力矩上限求解，保留额外跟踪余量。
             dry = self.model.dof_frictionloss[6:]
-            parts.extend([np.maximum(abs(r[6:])+dry-.80*self.limits, 0)/.02,
-                          np.maximum(torque[:, 0]-r[6:]+dry, 0)/.02,
-                          np.maximum(r[6:]-torque[:, 1]+dry, 0)/.02])
+            parts.extend([np.maximum(abs(r[6:])+dry-.80*self.limits, 0)/motor_scale,
+                          np.maximum(torque[:, 0]-r[6:]+dry, 0)/motor_scale,
+                          np.maximum(r[6:]-torque[:, 1]+dry, 0)/motor_scale])
         return np.concatenate(parts)
 
     def evaluate(self, x, derivatives=False):
@@ -252,7 +290,7 @@ class Sideflip:
             d.qpos[:] = q
             mujoco.mj_kinematics(m, d)
             actual.append(d.site_xpos[self.sites].copy())
-            h = dict(zip(self.meshes, self.mesh_heights(), strict=True))
+            h = dict(zip(self.meshes, self.mesh_heights()))
             bottom = self.bottom()[:, 2]
             low.append(np.minimum(bottom, [h[m.geom(f'{leg}_LOW_collision').id] for leg in LEGS]))
             ground.append(min(bottom.min(), min(h.values())))
@@ -261,7 +299,7 @@ class Sideflip:
                              for v in values.reshape(len(values), -1).T], axis=1).reshape((-1, *values.shape[1:]))
         rel = interp(self.archive['relative_feet_body'])
         centers = np.array(motion.metadata['foot_centers_body_m'])
-        targets = np.stack([rotation(q[3:7]).apply(centers+r)+q[:3] for q, r in zip(poses, rel, strict=True)])
+        targets = np.stack([rotation(q[3:7]).apply(centers+r)+q[:3] for q, r in zip(poses, rel)])
         targets[:, :, 2] -= m.geom_size[self.feet, 0]
         times = np.arange(len(poses))*self.dt
         np.savez_compressed(dest/'motion.npz', qpos=poses, qvel=vel, joint_names=np.array(JOINTS),

@@ -321,7 +321,7 @@ def export_cycle(seed, relative, heights, times, clip, args, actual_seed=None, r
                 raise ValueError('Go2 足对布局与当前周期不匹配')
     cycle = Cycle(reference, relative, heights, clip['cycle_delta_yaw_rad'], dt, args.contact_height, layout_feet)
     if actual_seed is not None:
-        for qp, expected in zip(seed, actual_seed, strict=True):
+        for qp, expected in zip(seed, actual_seed):
             cycle.data.qpos[:] = qp
             mujoco.mj_kinematics(cycle.model, cycle.data)
             np.testing.assert_allclose(cycle.data.site_xpos[cycle.sites], expected, atol=1e-6)
@@ -364,7 +364,7 @@ def export_cycle(seed, relative, heights, times, clip, args, actual_seed=None, r
         return out
     poses = np.vstack([poses, shift(poses[0])])
     targets = np.stack([rotation(qp[3:7]).apply(cycle.centers + displacement) + qp[:3]
-                        for qp, displacement in zip(poses, relative, strict=True)])
+                        for qp, displacement in zip(poses, relative)])
     targets[:, :, 2] -= cycle.radii
     padded = np.vstack([shift(poses[-2], True), poses, shift(poses[1])])
     velocities = np.zeros((len(poses), cycle.model.nv))

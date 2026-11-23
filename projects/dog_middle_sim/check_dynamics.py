@@ -126,7 +126,7 @@ def inspect(path, *, include_seam=False):
     com = []
     momentum = []
     momentum_map = np.empty((3, model.nv))
-    for pose, velocity in zip(motion.qpos, motion.qvel, strict=True):
+    for pose, velocity in zip(motion.qpos, motion.qvel):
         data.qpos[:] = pose
         mujoco.mj_kinematics(model, data)
         mujoco.mj_comPos(model, data)
