@@ -1,0 +1,98 @@
+{
+  "max_force_residual_n": 0.0019346293921669575,
+  "max_moment_residual_nm": 0.1870436775084491,
+  "max_flight_accel_residual_m_s2": 1.774842630184222e-11,
+  "max_flight_moment_residual_nm": 0.1870436775084491,
+  "max_motor_torque_ratio": 1.2022600430039483,
+  "worst_motor": {
+    "joint": "FR_LOW_joint",
+    "time_s": 0.4539930555555555,
+    "required_nm": 3.005650107509871,
+    "limit_nm": 2.5,
+    "support": true
+  },
+  "max_joint_speed_ratio": 0.7102801176655185,
+  "max_joint_limit_excess_rad": 0.0,
+  "max_stance_foot_error_m": 0.016793304701913835,
+  "max_loaded_foot_gap_m": 0.01246049851505528,
+  "min_clearance_m": -0.005654571004267233,
+  "min_contact_force_z_n": -0.32378353235313284,
+  "max_friction_excess_n": 0.6860177373666227,
+  "max_force_z_n": 209.3855447304174,
+  "max_force_rate_bw_s": 361.02840705996397,
+  "dense_samples_per_interval": 17,
+  "mass_kg": 2.8458400000000004,
+  "jumps": [
+    {
+      "push_start_s": 0.1440972222222222,
+      "takeoff_s": 0.19444444444444442,
+      "land_s": 0.4444444444444444,
+      "push_duration_s": 0.05034722222222222,
+      "speed_z_m_s": 1.189514739913365,
+      "rise_from_takeoff_m": 0.07211749829108868,
+      "net_impulse_z_ns": 4.25007235827637,
+      "ground_impulse_z_ns": 5.65565052077637,
+      "integrated_contact_impulse_z_ns": 5.6556505207762005,
+      "peak_push_force_z_n": 199.4543963598898
+    },
+    {
+      "push_start_s": 0.8402777777777777,
+      "takeoff_s": 0.8888888888888888,
+      "land_s": 1.1111111111111112,
+      "push_duration_s": 0.048611111111111105,
+      "speed_z_m_s": 1.038226197073865,
+      "rise_from_takeoff_m": 0.05493953294039042,
+      "net_impulse_z_ns": 3.7398195380250665,
+      "ground_impulse_z_ns": 5.096929488025067,
+      "integrated_contact_impulse_z_ns": 5.096929488024951,
+      "peak_push_force_z_n": 180.6816816269154
+    },
+    {
+      "push_start_s": 1.532986111111111,
+      "takeoff_s": 1.5833333333333333,
+      "land_s": 1.8055555555555554,
+      "push_duration_s": 0.05034722222222222,
+      "speed_z_m_s": 1.0535087922349688,
+      "rise_from_takeoff_m": 0.05656884685608474,
+      "net_impulse_z_ns": 3.8245215179405743,
+      "ground_impulse_z_ns": 5.230099680440574,
+      "integrated_contact_impulse_z_ns": 5.2300996804404685,
+      "peak_push_force_z_n": 182.5623212869958
+    }
+  ],
+  "max_flight_contact_force_n": 5.771334432574585e-13,
+  "passed": false,
+  "pose_tracking": {
+    "body_rms_deg": 1.6005204883758306,
+    "body_max_deg": 2.2943476686589444,
+    "joint_rms_deg": 4.124809957191991,
+    "joint_max_deg": 7.319897321554377,
+    "body_limit_deg": 5.0,
+    "joint_limit_deg": 8.0,
+    "flight_xy_limit_m": 1e-06,
+    "jumps": [
+      {
+        "source_travel_m": 0.16139380650744475,
+        "target_travel_m": 0.16139380650744475,
+        "forward_m": 0.16139380650744475,
+        "lateral_m": 8.673617379884035e-18,
+        "travel_error_m": 8.673617379884035e-18
+      },
+      {
+        "source_travel_m": 0.14854873856135373,
+        "target_travel_m": 0.14854873856135373,
+        "forward_m": 0.14854873856135373,
+        "lateral_m": -8.673617379884035e-19,
+        "travel_error_m": 1.734723475976807e-18
+      },
+      {
+        "source_travel_m": 0.15692758347610286,
+        "target_travel_m": 0.15692758347610286,
+        "forward_m": 0.15692758347610286,
+        "lateral_m": -6.071532165918825e-18,
+        "travel_error_m": 6.071532165918825e-18
+      }
+    ],
+    "passed": true
+  }
+}

@@ -1,0 +1,176 @@
+{
+  "format": "middle_motion_v1",
+  "source": "projects/go2_mujoco_mimic/data/kine2go/solo8_jump_forward_b/motion.npy",
+  "source_sha256": "34ecfa8c89cf1eaec300b58da67be3a237b8f3794fd890f1947a8676844945c1",
+  "source_frames": [
+    37,
+    112
+  ],
+  "source_clip": {
+    "name": "solo8_jump_forward_b",
+    "source": "cassi - Solo8 robot motion data",
+    "source_url": "https://github.com/martius-lab/cassi",
+    "license": "BSD-3-Clause",
+    "attribution": "C. Li et al., 'Versatile Skill Control via Self-supervised Adversarial Imitation of Unlabeled Mixed Motions', ICRA 2023",
+    "fps": 60,
+    "n_frames": 571,
+    "duration_s": 9.517,
+    "description": "robot jumping forward, variant B",
+    "tags": [
+      "jump"
+    ]
+  },
+  "fps": 72.0,
+  "frames": 149,
+  "duration_seconds": 2.0555555555555554,
+  "joint_names": [
+    "FL_UP_joint1",
+    "FL_UP_joint2",
+    "FL_LOW_joint",
+    "FR_UP_joint1",
+    "FR_UP_joint2",
+    "FR_LOW_joint",
+    "RL_UP_joint1",
+    "RL_UP_joint2",
+    "RL_LOW_joint",
+    "RR_UP_joint1",
+    "RR_UP_joint2",
+    "RR_LOW_joint"
+  ],
+  "morphology_scale": 0.7302889906659367,
+  "stride_scale": 0.65,
+  "lift_scale": 0.4,
+  "axis_mapping": [
+    [
+      0.0,
+      1.0,
+      0.0
+    ],
+    [
+      -1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "cycle_delta_yaw_rad": 0.07537216071150746,
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "center_mode": "optimized_body_frame",
+  "foot_centers_body_m": [
+    [
+      0.10908485841825426,
+      -0.18298312469659103,
+      -0.252851992608022
+    ],
+    [
+      -0.18096881423924807,
+      -0.1632340455651188,
+      -0.24792109282563007
+    ],
+    [
+      0.10761564041660368,
+      0.11868399588254246,
+      -0.24480265266602147
+    ],
+    [
+      -0.1839245847914715,
+      0.11320044795300074,
+      -0.24690316258186923
+    ]
+  ],
+  "cycle_delta_xy_m": [
+    0.01163796697573874,
+    -0.6982967533747589
+  ],
+  "joint_cycle_gap_rad": 0.0,
+  "contact_height_m": 0.003,
+  "velocity_scale": 1.0,
+  "urdf_velocity_limits_rad_s": [
+    25.132741,
+    25.132741,
+    33.510322,
+    25.132741,
+    25.132741,
+    33.510322,
+    25.132741,
+    25.132741,
+    33.510322,
+    25.132741,
+    25.132741,
+    33.510322
+  ],
+  "knee_tracking": {
+    "weight": 0.08,
+    "mode": "cycle_centered_joint_angle",
+    "go2_to_middle_sign": [
+      -1,
+      -1,
+      -1,
+      -1
+    ],
+    "leg_order": [
+      "FL",
+      "FR",
+      "RL",
+      "RR"
+    ]
+  },
+  "foot_layout_tracking": {
+    "weight": 25.0,
+    "mode": "all_six_body_frame_pair_vectors",
+    "scale": 0.7302889906659367,
+    "leg_order": [
+      "FL",
+      "FR",
+      "RL",
+      "RR"
+    ]
+  },
+  "seed_sha256": "8ed7a7bae9a504eecbed9ac9e890f9b9514b35d3b614966e82695bd767a59a70",
+  "dynamics_method": "periodic_com_spline_full_body_collocation",
+  "flight_intervals": [
+    [
+      14,
+      32
+    ],
+    [
+      64,
+      80
+    ],
+    [
+      114,
+      130
+    ]
+  ],
+  "contact_timing_trim_seed_frames": 2,
+  "horizontal_stride_scale": 1.0,
+  "continuous_dynamics_passed": false,
+  "force_limit_bw": 9.0,
+  "force_rate_limit_bw_s": 320.0,
+  "pose_tracking_passed": true,
+  "pose_phase_times_s": [
+    0.0,
+    0.19444444444444442,
+    0.4444444444444444,
+    0.8888888888888888,
+    1.1111111111111112,
+    1.5833333333333333,
+    1.8055555555555554,
+    2.0555555555555554
+  ],
+  "pose_source_times_s": [
+    0.0,
+    0.1388888888888889,
+    0.5,
+    0.8333333333333334,
+    1.1666666666666667,
+    1.5277777777777777,
+    1.8611111111111112,
+    2.0555555555555554
+  ],
+  "jerk_penalty_weight": 12.0
+}

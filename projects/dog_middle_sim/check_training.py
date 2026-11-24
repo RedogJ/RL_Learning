@@ -8,6 +8,7 @@ import torch
 from .build_model import JOINTS
 from .config import Config
 from .environment import Environment
+from .reference import Motion
 from .train import make_modules, make_task
 from .learner import imagine
 from .math_utils import exp_quat
@@ -112,15 +113,22 @@ def main():
     jump_cfg = Config.for_task('jump_forward_b')
     jump_cfg.env.num_envs = 3
     jump = make_task(jump_cfg, flip_env)
-    assert jump.motion_path.parent.name == 'go2_jump_forward_b_dynamics'
+    assert jump.motion_path.parent.name == 'go2_jump_forward_b_smooth_trial'
+    jump_motion = Motion(jump.motion_path)
+    assert jump_motion.com_spline is not None
     assert jump.phase_count == 103 and jump_cfg.env.height_threshold == 0.15
-    # 36 Hz 参考的周期并非整数个控制步，第一周期末的目标需要跨过接缝插值。
+    # 周期并非整数个控制步，检查训练参考表对接缝两侧样条的采样。
     ticks = torch.tensor([jump.phase_count-2, jump.phase_count-1, jump.phase_count])
+    expected = torch.tensor(np.stack([
+        np.concatenate(jump_motion.sample(int(tick) / jump_cfg.env.control_hz)[:2])
+        for tick in ticks
+    ]), dtype=jump.states.dtype)
+    torch.testing.assert_close(jump.reference_at(ticks), expected)
     following = jump.reference_at(ticks+1)
     command = jump.command(torch.zeros(3, 12), ticks)
     torch.testing.assert_close(jump.targets(command), following[:, 7:19], atol=3e-6, rtol=1e-5)
     assert not jump.termination(following, tick=ticks+1).any()
-    print('PASS：前跳 B 使用动力学参考，跨接缝的残差目标和终止判定正确')
+    print('PASS：前跳 B 训练读取平滑样条，跨接缝的参考采样、残差目标和终止判定正确')
     if not args.skip_warp:
         gpu=Environment(replace(cfg.env,num_envs=4),'warp','cuda:0')
         mask=torch.ones(4,device='cuda:0',dtype=torch.bool)

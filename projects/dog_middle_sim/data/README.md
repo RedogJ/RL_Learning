@@ -81,6 +81,25 @@ bash run.sh middle optimize-jump --jump-fps 36 --motion "$base/go2_jump_forward_
   --output "$base/go2_jump_forward_b_rebuild"
 ```
 
+### 前跳 B 帧间动力学重定向
+
+`optimize-jump --continuous` 联合优化周期全身样条和四足地面力。整机质心在腾空区间只受重力，速度在支撑切换和周期接缝连续。四足总力与质心加速度一致，求解和导出检查还考虑逐足接触、摩擦锥、电机力矩和转速。`--continuous-flight-trim` 将每次腾空两端的指定种子帧让给支撑，周期时长保持不变。
+
+```bash
+base=projects/dog_middle_sim/data
+bash run.sh middle optimize-jump --continuous --jump-fps 36 \
+  --motion "$base/go2_jump_forward_b_dynamics/motion.npz" \
+  --continuous-flight-trim 2 --continuous-workers 8 \
+  --output "$base/go2_jump_forward_b_continuous_rebuild"
+bash run.sh middle check-dynamics --motion "$base/go2_jump_forward_b_continuous_rebuild/motion.npz"
+```
+
+默认仅导出通过加密动力学检查的结果。加 `--continuous-allow-draft` 可保留失败候选，验收状态和各跳的冲量写入 `continuous_dynamics.json`。`middle reference` 按同一条样条回放这类轨迹。
+
+加 `--continuous-preserve-pose` 会按原动作的起跳和落地对齐相位，限制机身和关节偏差，并保持各跳的质心水平位移向量。导出时加密复查机身偏差是否在 5° 内、单关节偏差是否在 8° 内，同时核对每次腾空的位移。`continuous_dynamics.json` 分别记录动力学与姿态检查结果。
+
+用 `--continuous-smoothness` 设置加速度变化率惩罚权重。惩罚覆盖质心、机身欧拉角和关节样条，也覆盖周期接缝。`continuous_dynamics.json` 记录这三组样条的加速度变化率 RMS。
+
 ## motion.npz 格式
 
 读取使用 `np.load(path, allow_pickle=False)`。

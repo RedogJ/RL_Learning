@@ -1,5 +1,6 @@
 """给定 middle 周期运动和支撑标记，逐帧检查浮动基动力学和电机力矩可行性。"""
 import argparse
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -181,6 +182,13 @@ def main():
     parser.add_argument('--frames', action='store_true', help='打印所有内部帧及接触切换标记')
     parser.add_argument('--include-seam', action='store_true', help='额外检查相邻周期的接缝')
     args = parser.parse_args()
+    motion = Motion(args.motion)
+    if motion.com_spline is not None:
+        from .optimize_jump import JumpRetarget
+
+        report = JumpRetarget.inspect_export(motion)
+        print(json.dumps(report, indent=2))
+        return
     rows, tol, segments = inspect(args.motion, include_seam=args.include_seam)
     print(f'参考 {args.motion}\n浮动基逐轴平衡容差 {tol[0]:.3f} N / {tol[3]:.3f} N·m')
     for name, subset in [('支撑', [r for r in rows if r['support'] and not r['switch']]),

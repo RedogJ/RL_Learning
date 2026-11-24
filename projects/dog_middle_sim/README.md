@@ -60,14 +60,14 @@ bash run.sh middle train --task sideflip --resume latest --cycles 500 --run-name
 
 ## 连续前跳 B 训练
 
-`jump_forward_b` 跟踪 `data/go2_jump_forward_b_dynamics/motion.npz`。一个周期包含三跳，共 2.056 s。训练从首周期内 103 个控制相位随机初始化，按 50 Hz 循环跟踪。播放默认从第 0 相位开始，蓝色模型显示当前时刻的参考姿态。机身高度与同一时刻参考的绝对误差超过 0.15 m，或重力投影 Z 分量差超过 0.8 时触发重置，回合上限 10 s。
+`jump_forward_b` 跟踪 `data/go2_jump_forward_b_smooth_trial/motion.npz`。一个周期包含三跳，共 2.056 s。训练从首周期内 103 个控制相位随机初始化，按 50 Hz 采样 72 Hz 的连续样条。播放默认从第 0 相位开始，蓝色模型显示当前时刻的参考姿态。机身高度与同一时刻参考的绝对误差超过 0.15 m，或重力投影 Z 分量差超过 0.8 时触发重置，回合上限 10 s。
 
-在仓库根目录运行。服务器需要同步 `data/go2_jump_forward_b_dynamics/` 中的 `motion.npz` 和 `clip.json`，以及任务源码。日志和检查点保存在 `projects/dog_middle_sim/logs/jump_forward_b/`，每 50 个 cycle 和本次训练结束时保存。
+在仓库根目录运行。服务器需要同步 `data/go2_jump_forward_b_smooth_trial/` 中的 `motion.npz` 和 `clip.json`，以及任务源码。平滑版尚未通过完整的连续动力学验收，训练用于检验闭环跟踪。日志和检查点保存在 `projects/dog_middle_sim/logs/jump_forward_b/`，每 50 个 cycle 和本次训练结束时保存。旧参考的检查点与平滑版指纹不匹配，首次训练不要加 `--resume`；下列回放和续训命令应在有平滑版检查点后使用。
 
 ```bash
-bash run.sh middle train --task jump_forward_b --num-envs 64 --cycles 500 --run-name jump_b_v1
+bash run.sh middle train --task jump_forward_b --num-envs 64 --cycles 500 --run-name jump_b_smooth
 bash run.sh middle play --task jump_forward_b --checkpoint latest --show-reference
-bash run.sh middle train --task jump_forward_b --resume latest --cycles 500 --run-name jump_b_v2
+bash run.sh middle train --task jump_forward_b --resume latest --cycles 500 --run-name jump_b_smooth_continue
 ```
 
 前跳的奖励权重和尺度可在 [reward_cfg.py](tasks/jump_forward_b/reward_cfg.py) 中独立调整。初值沿用 middle 的运动跟踪奖励。

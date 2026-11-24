@@ -360,14 +360,32 @@ def main():
     parser.add_argument('--flight-intervals', type=int, default=12, help='首末离地采样之间的时间间隔数')
     parser.add_argument('--jump-fps', type=float, help='连续跳模式：保留逐足接触相位，以指定帧率优化整段和循环接缝')
     parser.add_argument('--vmc-max-force-bw', type=float, help='整机竖直总支撑力上限，单位体重；启用 VMC 规划')
-    parser.add_argument('--vmc-max-force-rate-bw-s', type=float, default=30., help='竖直总支撑力变化率上限，默认 30 BW/s')
+    parser.add_argument('--vmc-max-force-rate-bw-s', type=float, help='竖直总支撑力变化率上限，单位 BW/s')
+    parser.add_argument('--continuous', action='store_true', help='用周期质心样条与帧间四足动力学约束重定向前跳')
+    parser.add_argument('--continuous-iterations', type=int, default=120, help='连续前跳求解迭代上限')
+    parser.add_argument('--continuous-subdivisions', type=int, default=2, help='每个种子帧时间间隔的样条细分数')
+    parser.add_argument('--continuous-flight-trim', type=int, default=1, help='每次腾空两端各让给支撑的种子帧数')
+    parser.add_argument('--continuous-stride-scale', type=float, default=1., help='水平位移缩放，足间距保持原尺度')
+    parser.add_argument('--continuous-workers', type=int, default=1, help='连续求解 CPU 进程数')
+    parser.add_argument('--continuous-preserve-pose', action='store_true', help='按起落相位限制姿态偏差并保持各跳方向')
+    parser.add_argument('--continuous-smoothness', type=float, default=0., help='连续前跳加速度变化率惩罚权重')
+    parser.add_argument('--continuous-allow-draft', action='store_true', help='为回看保留未通过动力学验收的候选和报告')
     args = parser.parse_args()
+    if args.continuous and (args.jump_fps is None or min(args.continuous_iterations,
+                            args.continuous_subdivisions, args.continuous_workers) < 1):
+        parser.error('连续样条求解需要 --jump-fps、正的迭代次数、细分数和进程数')
+    if (args.continuous_allow_draft or args.continuous_preserve_pose or args.continuous_smoothness) and not args.continuous:
+        parser.error('草稿、保姿态和平滑选项需要 --continuous')
     vertical_limits = None
-    if args.vmc_max_force_bw is not None:
+    if args.continuous or args.vmc_max_force_bw is not None:
         if args.jump_fps is None:
             parser.error('竖直 VMC 需要 --jump-fps')
+        force_cap = args.vmc_max_force_bw if args.vmc_max_force_bw is not None else 9.
+        force_rate = args.vmc_max_force_rate_bw_s
+        if force_rate is None:
+            force_rate = 320. if args.continuous else 30.
         try:
-            vertical_limits = VerticalLimits(args.vmc_max_force_bw, args.vmc_max_force_rate_bw_s)
+            vertical_limits = VerticalLimits(force_cap, force_rate)
         except ValueError as exc:
             parser.error(str(exc))
     if args.jump_fps is not None and (args.motion is None or args.output is None):
@@ -376,13 +394,23 @@ def main():
     args.output = args.output or DEFAULT.parent.with_name('go2_sideflip_left_dynamics')
     if args.output.exists():
         parser.error('请选择尚不存在的独立输出目录')
-    problem = Sideflip(args.motion, args.flight_intervals, jump_fps=args.jump_fps, vertical_limits=vertical_limits)
-    poses = problem.solve()
+    if args.continuous:
+        from .optimize_jump import JumpRetarget
+
+        problem = JumpRetarget(args.motion, args.jump_fps, vertical_limits.max_force_bw,
+                               vertical_limits.max_force_rate_bw_s,
+                               args.continuous_flight_trim, args.continuous_subdivisions, args.continuous_stride_scale,
+                               preserve_pose=args.continuous_preserve_pose, smoothness=args.continuous_smoothness)
+        solution = problem.solve(args.continuous_iterations, workers=args.continuous_workers)
+    else:
+        problem = Sideflip(args.motion, args.flight_intervals, jump_fps=args.jump_fps, vertical_limits=vertical_limits)
+        solution = (problem.solve(),)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.output.parent) as staging:
         dest = Path(staging)/'reference'
         dest.mkdir()
-        problem.write(poses, dest, args.motion)
+        write_options = dict(allow_draft=args.continuous_allow_draft) if args.continuous else {}
+        problem.write(*solution, dest, args.motion, **write_options)
         dest.rename(args.output)
     print(args.output/'motion.npz')
 
