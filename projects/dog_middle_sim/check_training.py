@@ -140,7 +140,7 @@ def main():
     assert ForwardJumpTask.reference_path(from_dict(legacy)) == jump.motion_path
     # Same nominal stance, but airborne feet must not contribute a wrench.
     load = np.arange(1., 13.).reshape(4, 3)
-    force = JumpRetarget.contact_force_at_gap(load, np.array([.001, 0., -.000225, -.001]))
+    force = JumpRetarget.contact_force_at_gap(load, np.array([.001, 1e-5, 5e-6, 0.]))
     np.testing.assert_allclose(force, load * np.array([0., 0., .5, 1.])[:, None])
     report = JumpRetarget.inspect_export(jump_motion)
     assert report['max_flight_contact_force_n'] < .001

@@ -1,4 +1,6 @@
 """Middle SuperMimic 配置；网络、仿真、训练分别管理。"""
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 import math
 from .tasks.standing.reward_cfg import RewardCfg

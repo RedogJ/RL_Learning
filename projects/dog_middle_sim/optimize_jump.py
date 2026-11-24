@@ -22,7 +22,7 @@ _JOINT_POSE_LIMIT_DEG = 8.
 _FLIGHT_XY_LIMIT_M = 1e-6
 _JERK_SCALE = np.r_[np.full(3, 1000.), np.full(3, 2500.), np.full(12, 2500.)]
 # Foot spheres and the horizontal ground in middle.xml have zero contact margin.
-_CONTACT_TARGET_M = -.00045
+_CONTACT_SOFT_MARGIN_M = 1e-5
 _CONTACT_GAP_TOL_M = 1e-6
 _CONTACT_FORCE_TOL_N = .10
 
@@ -134,6 +134,18 @@ class JumpRetarget:
                 self.fixed_feet[logical % n] = (anchor if logical < n else
                                                  self.spline.untransform_points(anchor))
         self.fixed_feet[-1] = self.spline.transform_points(self.fixed_feet[0])
+        self.foot_support = np.zeros((n, 4), dtype=bool)
+        for k in range(n):
+            if not self.force_node[k]:
+                continue
+            self.foot_support[k, :2] = True
+            self.foot_support[k, 2:] = True
+            for takeoff, _ in self.flights:
+                if 0 < takeoff - k <= 6:
+                    self.data.qpos[:] = self.spline.pose(self.seed[k])
+                    mujoco.mj_kinematics(self.model, self.data)
+                    feet_z = self.bottom()[:, 2]
+                    self.foot_support[k, 2:] = feet_z[2:] <= 0.005
         self.n = n
         self.force_slice = slice(36, 48)
         self.anchor_slice = slice(48, 56)
@@ -151,6 +163,11 @@ class JumpRetarget:
         # ballistic. Eliminate the flight COM coordinates instead of penalizing
         # the residual and allowing a fictitious flight force.
         air = np.flatnonzero(~self.force_node)
+        if self.motor_vmc and abs(translation[2]) <= 1e-9:
+            az_per_z = self.accel_map[2::18, 2::18].toarray()
+            seed_plan = SplineVerticalPlan(az_per_z/(-model.opt.gravity[2]), self.dt,
+                                           self.force_node, VerticalLimits(3.0, 60.0))
+            self.seed[:, 2] = seed_plan.project(self.seed[:, 2], np.full(n, self.seed[:, 2].mean()))
         self.seed_acceleration = self.spline.accelerations(self.seed, self.dt)
         flight_coordinates = (air[:, None]*18 + np.arange(3)).ravel()
         self.dependent_coordinates = flight_coordinates
@@ -274,18 +291,25 @@ class JumpRetarget:
     def unpack(self, x):
         q = self.seed + self.q_scale * x[:, :18]
         a = self.a_scale * x[:, 18:36]
-        f = self.project_force(x[:, self.force_slice].reshape(-1, 4, 3)*self.weight, a[:, :3])
+        f = self.project_force(x[:, self.force_slice].reshape(-1, 4, 3)*self.weight, a[:, :3],
+                               getattr(self, 'foot_support', None))
         return q, a, f
 
-    def project_force(self, force, com_acceleration):
+    def project_force(self, force, com_acceleration, active_mask=None):
         target = self.mass*(com_acceleration - self.model.opt.gravity)
-        return force + (target-force.sum(axis=-2))[..., None, :]/4
+        if active_mask is None:
+            return force + (target-force.sum(axis=-2))[..., None, :]/4
+        force = np.where(active_mask[..., None], force, 0.)
+        count = active_mask.sum(axis=-1, keepdims=True)
+        shortfall = target - force.sum(axis=-2)
+        delta = np.where(count > 0, shortfall / np.maximum(count, 1), 0.)
+        return np.where(active_mask[..., None], force + delta[..., None, :], 0.)
 
     @staticmethod
     def contact_force_at_gap(force, gap):
-        # Smooth activation on approach from slight compression; positive gaps
-        # give exactly zero wrench in the inverse-dynamics residual.
-        t = np.clip(gap/_CONTACT_TARGET_M, 0., 1.)
+        # Full capacity when touching or penetrating ground (gap <= 0).
+        # Smooth cubic decay to zero when lifting off into air (gap > 0).
+        t = np.clip(1. - gap/_CONTACT_SOFT_MARGIN_M, 0., 1.)
         return force*(t*t*(3.-2.*t))[:, None]
 
     def node(self, q, qd, qdd, force, anchor, contact_slack, need_contact=False):
@@ -322,7 +346,7 @@ class JumpRetarget:
         else:
             load = np.clip(force[:, 2]/(.04*self.weight), 0., 1.)
             parts.extend([((bottom[:, :2]-anchor[:, :2])*load[:, None]).ravel()/.00022,
-                          load*(gap-_CONTACT_TARGET_M)/.00015,
+                          load*np.maximum(gap, 0.)/.00003,
                           np.minimum(gap+.00065, 0.)/.0001,
                           (force-usable_force).ravel()/_CONTACT_FORCE_TOL_N,
                           np.minimum(force[:, 2], 0.)/.15,
@@ -342,7 +366,10 @@ class JumpRetarget:
         ids = np.array([k, (k+1) % self.n])
         q = self.seed[ids] + self.q_scale*x[:, :18]
         a = self.a_scale*x[:, 18:36]
-        f = self.project_force(self.weight*x[:, self.force_slice].reshape(2, 4, 3), a[:, :3])
+        mask = None
+        if hasattr(self, 'foot_support'):
+            mask = np.stack([self.foot_support[k], self.foot_support[(k+1) % self.n]])
+        f = self.project_force(self.weight*x[:, self.force_slice].reshape(2, 4, 3), a[:, :3], mask)
         if k == self.n-1:
             q[1] = self.spline.shift(q[1])
             a[1] = self.spline.rotate(a[1])
@@ -426,15 +453,16 @@ class JumpRetarget:
             return np.concatenate(residuals), sparse.vstack(matrices, format='csr')
 
         x = np.zeros((self.n, self.width))
-        x[self.force_node, 38:48:3] = .25
+        for i in range(4):
+            x[self.foot_support[:, i], 38 + 3*i] = 1.0 / np.maximum(self.foot_support.sum(axis=1, keepdims=True)[self.foot_support[:, i], 0], 1)
         if initial is not None:
             q, forces = initial
             x[:, :18] = (q-self.seed)/self.q_scale
-            x[self.force_node, self.force_slice] = forces[self.force_node].reshape(-1, 12)/self.weight
+            x[:, self.force_slice] = (forces.reshape(-1, 12)/self.weight) * np.repeat(self.foot_support, 3, axis=1)
         # Differentiate through the exact periodic acceleration solve. Its decaying
         # stencil is sparse to machine precision after removing tiny coefficients.
         free = np.ones_like(x, dtype=bool)
-        free[~self.force_node, self.force_slice] = False
+        free[:, self.force_slice] = np.repeat(self.foot_support, 3, axis=1)
         free[:, self.anchor_slice] = False
         free[[b for _, b in self.flights], self.anchor_slice] = True
         cols = np.full_like(x, -1, dtype=int)
