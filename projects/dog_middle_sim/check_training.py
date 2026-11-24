@@ -1,17 +1,23 @@
 """训练关键边界检查：复合关节 FK、零误差奖励、梯度隔离、并行环境独立性。"""
 import argparse
-from dataclasses import replace
+from dataclasses import asdict, replace
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import numpy as np
 import mujoco
 import torch
 
 from .build_model import JOINTS
-from .config import Config
+from .config import Config, from_dict
 from .environment import Environment
+from .optimize_jump import JumpRetarget
 from .reference import Motion
+from .tasks.jump_forward_b.task import ForwardJumpTask
 from .train import make_modules, make_task
 from .learner import imagine
 from .math_utils import exp_quat
+from .vertical_vmc import inspect_spline_vertical
 
 
 def main():
@@ -128,7 +134,114 @@ def main():
     command = jump.command(torch.zeros(3, 12), ticks)
     torch.testing.assert_close(jump.targets(command), following[:, 7:19], atol=3e-6, rtol=1e-5)
     assert not jump.termination(following, tick=ticks+1).any()
-    print('PASS：前跳 B 训练读取平滑样条，跨接缝的参考采样、残差目标和终止判定正确')
+    print('PASS：前跳 B 旧检查点可读取平滑样条，跨接缝的参考采样、残差目标和终止判定正确')
+    legacy = asdict(jump_cfg)
+    del legacy['motion_path']
+    assert ForwardJumpTask.reference_path(from_dict(legacy)) == jump.motion_path
+    # Same nominal stance, but airborne feet must not contribute a wrench.
+    load = np.arange(1., 13.).reshape(4, 3)
+    force = JumpRetarget.contact_force_at_gap(load, np.array([.001, 0., -.000225, -.001]))
+    np.testing.assert_allclose(force, load * np.array([0., 0., .5, 1.])[:, None])
+    report = JumpRetarget.inspect_export(jump_motion)
+    assert report['max_flight_contact_force_n'] < .001
+    assert report['max_detached_foot_force_n'] > 10. and not report['passed']
+    try:
+        ForwardJumpTask.require_training_reference(jump_cfg)
+    except ValueError as exc:
+        assert '不能用于训练' in str(exc)
+    else:
+        raise AssertionError('训练误接受了平滑草稿')
+    try:
+        ForwardJumpTask.require_training_reference(jump_cfg, allow_unverified=True)
+    except ValueError as exc:
+        assert '--motion' in str(exc)
+    else:
+        raise AssertionError('试训误接受了未显式指定的参考')
+    draft_cfg = replace(jump_cfg, motion_path=str(jump.motion_path))
+    ForwardJumpTask.require_training_reference(draft_cfg, allow_unverified=True)
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / 'motion.npz'
+        path.symlink_to(jump.motion_path)
+        meta = dict(jump_motion.metadata, continuous_dynamics_passed=True)
+        path.with_name('clip.json').write_text(json.dumps(meta))
+        custom = from_dict(asdict(replace(jump_cfg, motion_path=str(path))))
+        assert ForwardJumpTask.reference_path(custom) == path
+        try:
+            ForwardJumpTask.require_training_reference(custom)
+        except ValueError as exc:
+            assert '连续动力学复查' in str(exc) and '离地足受力' in str(exc)
+        else:
+            raise AssertionError('改写验收标记绕过了重新验收')
+    print('PASS：逐足离地力验收能抓住支撑段幽灵力；训练拒绝草稿并重新验收旧标记')
+    # Check the exact continuous-spline force plan, including its periodic seam.
+    kinematic = jump.motion_path.parents[1] / 'go2_jump_forward_b/motion.npz'
+    planned = JumpRetarget(kinematic, 36, force_cap=4., force_rate=220.,
+                           flight_trim=3, subdivisions=2, preserve_pose=True, hard_vmc=True)
+    z = planned.seed[:, 2]
+    gravity = -planned.model.opt.gravity[2]
+    def verify_vertical(z):
+        q = planned.seed.copy()
+        q[:, 2] = z
+        a = planned.spline.accelerations(q, planned.dt)
+        return inspect_spline_vertical(a[:, 2], planned.dt, gravity, planned.force_node,
+                                       planned.vertical_plan.limits)
+    assert not verify_vertical(z)['passed']
+    feasible_z = planned.vertical_plan.project(z, np.full_like(z, z.mean()))
+    assert verify_vertical(feasible_z)['passed']
+    changed = feasible_z.copy()
+    changed[0] += .02
+    assert not verify_vertical(changed)['passed']
+    corrected = planned.vertical_plan.project(changed, feasible_z)
+    assert verify_vertical(corrected)['passed']
+    print('PASS：连续竖直 VMC 从样条加速度独立校验；超限种子和接缝扰动都能投影回硬约束')
+    # Pin vertical acceleration only in the demand check, not the capacity LP.
+    from .motor_vmc import force_capacity, can_supply
+    response = np.zeros((8, 1))
+    response[2, 0] = 1.
+    response[6:, 0] = [.1, .05]
+    dem = np.zeros(8)
+    dem[2] = 60.
+    vertical_column = np.eye(8)[2]
+    torques = np.array([12., 2.5])
+    np.testing.assert_allclose(force_capacity(response, dem, vertical_column, torques), (0., 50.))
+    assert not can_supply(response, dem, torques)
+    response[6:, 0] = [.4, .05]
+    np.testing.assert_allclose(force_capacity(response, dem, vertical_column, torques), (0., 30.))
+    response[6:, 0] = 0.
+    assert force_capacity(response, dem, vertical_column, torques) == (0., None)
+    assert force_capacity(response[:, :0], dem, vertical_column, torques) == (0., 0.)
+    assert not can_supply(response[:, :0], dem, torques)
+    physical = JumpRetarget(kinematic, 36, flight_trim=3, subdivisions=2, preserve_pose=True, motor_vmc=True)
+    assert physical.vertical_plan is None and physical.force_cap is None and physical.force_rate is None
+    print('PASS：电机 VMC 容量独立于预设 BW；俯仰、膝和奇异点分别验证，离地足不提供支撑力')
+    aligned = JumpRetarget(kinematic, 36, flight_trim=3, subdivisions=2,
+                           preserve_pose=True, motor_vmc=True, align_events=True,
+                           flight_shifts=((2, 1, -1),))
+    assert aligned.flights[1] == (physical.flights[1][0]+1, physical.flights[1][1]-1)
+    coordinates, forces = aligned.solve(0)  # Project the seed without nonlinear iterations.
+    accel = aligned.spline.accelerations(coordinates, aligned.dt)
+    for a, b in aligned.flights:
+        np.testing.assert_allclose(accel[a:b+1, :3],
+                                   np.broadcast_to(aligned.model.opt.gravity, (b-a+1, 3)), atol=1e-8)
+    for k in aligned.event_nodes:
+        np.testing.assert_allclose(coordinates[k, 2], aligned.event_height(coordinates[k]), atol=1e-10)
+    # Change the posture at one landing and verify that the hard z constraint follows it.
+    k = aligned.flights[1][1]
+    changed = coordinates.copy()
+    changed[k, 3] += .02
+    projected, _ = aligned.solve(0, initial=(changed, forces))
+    assert abs(projected[k, 2]-coordinates[k, 2]) > 1e-4
+    np.testing.assert_allclose(projected[k, 2], aligned.event_height(projected[k]), atol=1e-10)
+    n_sample = 32
+    gap = np.full((aligned.n*n_sample+1, 4), -.0002)
+    for a, b in aligned.flights:
+        gap[a*n_sample:b*n_sample+1] = .005
+        gap[[a*n_sample,b*n_sample],0] = 0.
+    assert aligned.inspect_contact_events(gap, n_sample)['passed']
+    land = aligned.flights[1][1]*n_sample
+    gap[land+1:land+12] = .005  # Isolated zero at the declared landing is not sustained contact.
+    assert not aligned.inspect_contact_events(gap, n_sample)['jumps'][1]['passed']
+    print('PASS：起落高度随足底几何硬投影，仍保持自由抛物线；单点擦地不能通过时序复核')
     if not args.skip_warp:
         gpu=Environment(replace(cfg.env,num_envs=4),'warp','cuda:0')
         mask=torch.ones(4,device='cuda:0',dtype=torch.bool)

@@ -71,6 +71,7 @@ class Config:
     train: TrainCfg = field(default_factory=TrainCfg)
     reward: RewardCfg = field(default_factory=RewardCfg)
     task: str = "standing"
+    motion_path: str | None = None
 
     @classmethod
     def for_task(cls, task):
@@ -101,4 +102,5 @@ def reward_config(task):
 def from_dict(value):
     task = value.get('task', 'standing')
     return Config(EnvCfg(**value['env']), ModelCfg(**value['model']),
-                  TrainCfg(**value['train']), reward_config(task)(**value['reward']), task)
+                  TrainCfg(**value['train']), reward_config(task)(**value['reward']), task,
+                  value.get('motion_path'))

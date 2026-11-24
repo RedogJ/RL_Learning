@@ -96,6 +96,33 @@ bash run.sh middle check-dynamics --motion "$base/go2_jump_forward_b_continuous_
 
 默认仅导出通过加密动力学检查的结果。加 `--continuous-allow-draft` 可保留失败候选，验收状态和各跳的冲量写入 `continuous_dynamics.json`。`middle reference` 按同一条样条回放这类轨迹。
 
+预设支撑段里仍按每只脚的球形足底与地面间隙计算可用支撑力；足底离地时，该足的力不进入动力学平衡。加密复查保留原始分配力，以免掩盖问题：足底高于地面超过 1 µm 且力超过 0.10 N 时会拒绝该参考，报告记录最严重的脚、时刻、间隙和力。`jump_forward_b` 正常训练会重跑验收。
+
+实际模型的电机 VMC 用 `--continuous-motor-vmc --continuous-preserve-pose`。它不接受预设 BW 或 BW/s，也不加 PD 约束：各足地面力通过 $J_i^T f_i$ 进入浮动基逆动力学，受模型摩擦锥、全部 12 台电机的力矩/转速范围及接触几何限制。支撑段内也逐足检查，禁止非足部借力。`--motor-vmc` 复查用实际贴地脚独立分配力，并单独放开质心竖直加速度来求瞬时力范围。该范围使用外近似摩擦锥，只能用于证伪及估算上界，不是整段可达到的冲量；`null` 范围代表其他约束已无解，范围的上端为 `null` 代表该点线性模型无有限上界。没有执行器速率标定，不把力变化率当硬件限值。当前使用独立的 URDF effort/velocity 限幅，尚不包含实测的速度–力矩曲线。诊断同时区分质心所需冲量与剔除离地力后的积分；未通过全身验收时，二者均不能当成电机可实现的冲量。
+
+```bash
+base=projects/dog_middle_sim/data
+bash run.sh middle optimize-jump --continuous --continuous-motor-vmc --continuous-preserve-pose \
+  --motion "$base/go2_jump_forward_b/motion.npz" --continuous-flight-trim 3 \
+  --continuous-smoothness 3 --continuous-workers 8 --output "$base/go2_jump_forward_b_motor_vmc"
+bash run.sh middle check-dynamics --motor-vmc --motion "$base/go2_jump_forward_b_motor_vmc/motion.npz"
+```
+
+若要重算与真实接触对齐的起落，增加 `--continuous-align-events`：在起落节点由当时姿势的最低足底反算质心高度，并与腾空抛物线一起作为等式约束。加密复查要求支撑侧在规定时刻附近仍有接触、腾空段足部不穿地；只碰到单个节点不算落地。可重复传 `--continuous-flight-shift <跳次> <离地偏移> <落地偏移>` 测试不同窗口，例如 `--continuous-flight-shift 2 1 -1` 把第二跳的腾空窗口缩短两个样条节点（不缩短整个周期）。周期三跳、方向和水平位移仍按保姿态模式检查；改变窗口不保证跳高或力矩会下降，需比较实算最高点、冲量和全身约束。
+
+旧的预设包络模式用于数值试验，不代表电机能力：
+
+加 `--continuous-hard-vmc` 时，先按样条的实际质心加速度规划竖直力，再将全身求解中的每条候选投影到同一组限制：腾空零支撑力、支撑力非负、总力与变化率不超限（含接缝）。`continuous_dynamics.json` 的 `vertical_vmc.passed` 只代表这一项通过；整段能否发布仍看全身 `passed` 及启用时的 `pose_tracking.passed`，不能用竖直力通过替代逐足接触或电机复核。
+
+```bash
+base=projects/dog_middle_sim/data
+bash run.sh middle optimize-jump --continuous --continuous-hard-vmc \
+  --motion "$base/go2_jump_forward_b/motion.npz" \
+  --vmc-max-force-bw 4 --vmc-max-force-rate-bw-s 220 \
+  --continuous-flight-trim 3 --continuous-preserve-pose --continuous-smoothness 12 \
+  --continuous-workers 8 --output "$base/go2_jump_forward_b_vmc_rebuild"
+```
+
 加 `--continuous-preserve-pose` 会按原动作的起跳和落地对齐相位，限制机身和关节偏差，并保持各跳的质心水平位移向量。导出时加密复查机身偏差是否在 5° 内、单关节偏差是否在 8° 内，同时核对每次腾空的位移。`continuous_dynamics.json` 分别记录动力学与姿态检查结果。
 
 用 `--continuous-smoothness` 设置加速度变化率惩罚权重。惩罚覆盖质心、机身欧拉角和关节样条，也覆盖周期接缝。`continuous_dynamics.json` 记录这三组样条的加速度变化率 RMS。

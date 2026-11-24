@@ -74,6 +74,9 @@ def main():
     parser.add_argument('--backend',choices=['warp','cpu'],default='warp')
     parser.add_argument('--device',default='cuda:0')
     parser.add_argument('--resume')
+    parser.add_argument('--motion',type=Path,help='为 jump_forward_b 选择连续前跳轨迹')
+    parser.add_argument('--allow-unverified-motion',action='store_true',
+                        help='仅用于 jump_forward_b 试训；必须显式提供 --motion，跳过连续动力学验收')
     parser.add_argument('--run-name')
     parser.add_argument('--cycles',type=int,default=1000,help='本次追加的 cycle 数')
     for name in ['num-envs','collect-steps','buffer-steps','wm-batch','wm-window','wm-updates',
@@ -84,6 +87,8 @@ def main():
     parser.add_argument('--wm-lr',type=float)
     parser.add_argument('--no-cuda-graph',action='store_true')
     args=parser.parse_args()
+    if args.allow_unverified_motion and args.motion is None:
+        parser.error('--allow-unverified-motion 必须与 --motion 一起使用')
     checkpoint=None
     if args.resume:
         cp=resolve_checkpoint(args.resume,args.task or 'standing')
@@ -97,6 +102,11 @@ def main():
         cfg.reward=reward_config(cfg.task)()  # 续训使用当前奖励，旧配置仍保存在上一段历史中。
     else:
         cfg = Config.for_task(args.task or 'standing')
+    if args.motion is not None:
+        if cfg.task != 'jump_forward_b':
+            parser.error('--motion 目前仅支持 jump_forward_b')
+        path = args.motion.resolve()
+        cfg.motion_path = str(path.relative_to(PROJECT) if path.is_relative_to(PROJECT) else path)
     cfg.train.cycles=args.cycles
     for key,value in vars(args).items():
         if value is None:continue
@@ -112,6 +122,13 @@ def main():
         if getattr(tc,name)<1:raise ValueError(f'{name} 必须为正')
     if tc.buffer_steps<tc.wm_window:raise ValueError('buffer_steps 不能小于 wm_window')
     if not 0<tc.gamma<1 or not 0<=tc.lam<=1:raise ValueError('gamma/lam 范围不正确')
+    if cfg.task == 'jump_forward_b':
+        try:
+            ForwardJumpTask.require_training_reference(cfg, allow_unverified=args.allow_unverified_motion)
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+        if args.allow_unverified_motion:
+            print(f'试训：按请求跳过连续动力学验收：{ForwardJumpTask.reference_path(cfg)}',flush=True)
     torch.set_num_threads(4)
     random.seed(tc.seed);np.random.seed(tc.seed);torch.manual_seed(tc.seed)
     if torch.cuda.is_available():
@@ -154,6 +171,8 @@ def main():
     config=asdict(cfg)
     history=history+[{'start_cycle':start_cycle+1,'end_cycle':None,'config':config,
                      'motion_id':task.motion_id, 'source_checkpoint':str(cp) if checkpoint else None}]
+    if args.allow_unverified_motion:
+        history[-1]['allow_unverified_motion'] = True
     (run/'run.json').write_text(json.dumps({'config':config,'history':history},ensure_ascii=False,indent=2)+'\n')
     replay=Replay(tc.buffer_steps,env.device)
     # 至少四个环境时，最后约 20% 仅用于 WM 验证；不进入监督 batch 或想象起点。

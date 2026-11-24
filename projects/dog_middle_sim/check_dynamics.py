@@ -181,8 +181,16 @@ def main():
     parser.add_argument('--motion', type=Path, default=DEFAULT)
     parser.add_argument('--frames', action='store_true', help='打印所有内部帧及接触切换标记')
     parser.add_argument('--include-seam', action='store_true', help='额外检查相邻周期的接缝')
+    parser.add_argument('--motor-vmc', action='store_true', help='对连续参考独立求解逐足力分配及瞬时竖直力容量')
     args = parser.parse_args()
     motion = Motion(args.motion)
+    if args.motor_vmc:
+        if motion.com_spline is None:
+            parser.error('电机 VMC 审计需要连续样条参考')
+        from .motor_vmc import audit
+
+        print(json.dumps(audit(motion), indent=2, ensure_ascii=False))
+        return
     if motion.com_spline is not None:
         from .optimize_jump import JumpRetarget
 

@@ -370,14 +370,31 @@ def main():
     parser.add_argument('--continuous-preserve-pose', action='store_true', help='按起落相位限制姿态偏差并保持各跳方向')
     parser.add_argument('--continuous-smoothness', type=float, default=0., help='连续前跳加速度变化率惩罚权重')
     parser.add_argument('--continuous-allow-draft', action='store_true', help='为回看保留未通过动力学验收的候选和报告')
+    parser.add_argument('--continuous-hard-vmc', action='store_true', help='对整段样条施加严格的竖直支撑力和变化率限制')
+    parser.add_argument('--continuous-motor-vmc', action='store_true',
+                        help='用逐足雅可比、模型力矩限幅和浮动基动力学替代预设竖直力包络')
+    parser.add_argument('--continuous-align-events', action='store_true',
+                        help='起落节点的最低足底必须在地面，导出后复核窗口内外接触')
+    parser.add_argument('--continuous-flight-shift', nargs=3, type=int, action='append', default=[],
+                        metavar=('JUMP', 'LIFT_KNOTS', 'LAND_KNOTS'),
+                        help='单独调整某跳的起落时刻（跳次从 1 开始，偏移单位为样条节点）')
     args = parser.parse_args()
+    if (args.continuous_align_events or args.continuous_flight_shift) and not args.continuous_motor_vmc:
+        parser.error('起落时刻选项需要 --continuous-motor-vmc')
+    if args.continuous_motor_vmc:
+        if not args.continuous or not args.continuous_preserve_pose:
+            parser.error('电机 VMC 需要 --continuous 和 --continuous-preserve-pose')
+        if (args.continuous_hard_vmc or args.vmc_max_force_bw is not None
+                or args.vmc_max_force_rate_bw_s is not None):
+            parser.error('电机 VMC 不接受预设竖直力或力变化率上限')
     if args.continuous and (args.jump_fps is None or min(args.continuous_iterations,
                             args.continuous_subdivisions, args.continuous_workers) < 1):
         parser.error('连续样条求解需要 --jump-fps、正的迭代次数、细分数和进程数')
-    if (args.continuous_allow_draft or args.continuous_preserve_pose or args.continuous_smoothness) and not args.continuous:
-        parser.error('草稿、保姿态和平滑选项需要 --continuous')
+    if (args.continuous_allow_draft or args.continuous_preserve_pose or args.continuous_smoothness
+            or args.continuous_hard_vmc) and not args.continuous:
+        parser.error('草稿、保姿态、平滑和严格 VMC 选项需要 --continuous')
     vertical_limits = None
-    if args.continuous or args.vmc_max_force_bw is not None:
+    if (args.continuous and not args.continuous_motor_vmc) or args.vmc_max_force_bw is not None:
         if args.jump_fps is None:
             parser.error('竖直 VMC 需要 --jump-fps')
         force_cap = args.vmc_max_force_bw if args.vmc_max_force_bw is not None else 9.
@@ -397,10 +414,14 @@ def main():
     if args.continuous:
         from .optimize_jump import JumpRetarget
 
-        problem = JumpRetarget(args.motion, args.jump_fps, vertical_limits.max_force_bw,
-                               vertical_limits.max_force_rate_bw_s,
-                               args.continuous_flight_trim, args.continuous_subdivisions, args.continuous_stride_scale,
-                               preserve_pose=args.continuous_preserve_pose, smoothness=args.continuous_smoothness)
+        legacy_limits = ({} if vertical_limits is None else
+                         dict(force_cap=vertical_limits.max_force_bw, force_rate=vertical_limits.max_force_rate_bw_s))
+        problem = JumpRetarget(args.motion, args.jump_fps, flight_trim=args.continuous_flight_trim,
+                               subdivisions=args.continuous_subdivisions, stride_scale=args.continuous_stride_scale,
+                               preserve_pose=args.continuous_preserve_pose, smoothness=args.continuous_smoothness,
+                               hard_vmc=args.continuous_hard_vmc, motor_vmc=args.continuous_motor_vmc,
+                               align_events=args.continuous_align_events,
+                               flight_shifts=args.continuous_flight_shift, **legacy_limits)
         solution = problem.solve(args.continuous_iterations, workers=args.continuous_workers)
     else:
         problem = Sideflip(args.motion, args.flight_intervals, jump_fps=args.jump_fps, vertical_limits=vertical_limits)

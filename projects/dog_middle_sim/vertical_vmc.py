@@ -18,6 +18,92 @@ class VerticalLimits:
             raise ValueError('竖直总支撑力变化率上限必须有限且大于零')
 
 
+class SplineVerticalPlan:
+    """Project COM height onto the continuous cubic spline's force limits."""
+
+    tolerance = 1e-7
+
+    def __init__(self, force_map, dt, force_nodes, limits):
+        self.force_nodes = np.asarray(force_nodes, dtype=bool)
+        self.force_map = np.asarray(force_map, dtype=float)
+        self.limits = limits
+        # For a cubic spline ddot(z) is linear inside each interval. Checking
+        # both nodes and their differences covers the whole interval and seam.
+        n = len(self.force_nodes)
+        if (self.force_nodes.shape != (n,) or not self.force_nodes.any() or self.force_map.shape != (n, n)
+                or not np.isfinite(dt) or dt <= 0 or not np.isfinite(self.force_map).all()):
+            raise ValueError('连续竖直 VMC 需要有效的周期加速度映射和支撑节点')
+        rate_map = (self.force_map - np.roll(self.force_map, 1, axis=0))/dt
+        self.matrix = np.vstack([self.force_map, rate_map])
+        self.lower = np.r_[np.full(n, -1.), np.full(n, -limits.max_force_rate_bw_s)]
+        self.upper = np.r_[np.where(self.force_nodes, limits.max_force_bw-1., -1.),
+                           np.full(n, limits.max_force_rate_bw_s)]
+        # Work in force coordinates instead of differentiating height twice
+        # inside the QP. Periodicity requires mean(Fz/mg) = 1 and leaves one
+        # arbitrary height offset, which is taken from the proposed trajectory.
+        self.height_map = np.linalg.pinv(self.force_map, rcond=1e-10)[:, self.force_nodes]
+        self.height_map -= self.height_map.mean(axis=0)
+        basis = np.eye(n)[:, self.force_nodes]
+        differences = basis-np.roll(basis, 1, axis=0)
+        self.differences = differences[np.any(differences != 0, axis=1)]
+        self.max_difference = limits.max_force_rate_bw_s*dt
+        self.total_force = np.ones((1, self.force_nodes.sum()))
+        self.constraints = [LinearConstraint(self.total_force, n, n),
+                            LinearConstraint(self.differences, -self.max_difference, self.max_difference)]
+        self.bounds = Bounds(0., limits.max_force_bw)
+
+    def feasible(self, z):
+        y = self.matrix @ z
+        return bool(np.all((y >= self.lower-self.tolerance) & (y <= self.upper+self.tolerance)))
+
+    def project(self, target, start):
+        if self.feasible(target):
+            return target.copy()
+
+        if self.feasible(start):
+            initial = np.clip(1.+self.force_map[self.force_nodes]@start, 0., self.limits.max_force_bw)
+        else:
+            first = linprog(np.zeros(self.force_nodes.sum()), A_eq=self.total_force,
+                            b_eq=[len(target)], A_ub=np.vstack([self.differences, -self.differences]),
+                            b_ub=np.full(2*len(self.differences), self.max_difference),
+                            bounds=(0., self.limits.max_force_bw), method='highs')
+            if not first.success:
+                raise ValueError(f'接触时序下竖直 VMC 不可行：{first.message}')
+            initial = first.x
+        desired = (target-target.mean())*100.
+        map_cm = self.height_map*100.
+        target_force = 1.+self.force_map[self.force_nodes]@target
+
+        def objective(force):
+            d = map_cm@force-desired
+            df = force-target_force
+            return .5*(d@d+.001*(df@df)), map_cm.T@d+.001*df
+
+        result = minimize(objective, initial, jac=True, method='SLSQP', constraints=self.constraints,
+                          bounds=self.bounds,
+                          options={'maxiter': 90, 'ftol': 1e-10})
+        z = target.mean()+self.height_map@result.x
+        if not np.isfinite(z).all() or not self.feasible(z):
+            raise ValueError(f'连续竖直 VMC 规划未满足限制：{result.message}')
+        return z
+
+
+def inspect_spline_vertical(acceleration_z, dt, gravity, force_nodes, limits):
+    """Recompute total demanded vertical force from COM, not the exported forces."""
+    force_bw = 1. + np.asarray(acceleration_z)/gravity
+    rate = abs(force_bw-np.roll(force_bw, 1))/dt
+    result = dict(max_force_bw=float(force_bw.max()), min_force_bw=float(force_bw.min()),
+                  max_force_rate_bw_s=float(rate.max()),
+                  max_flight_force_abs_bw=float(np.max(abs(force_bw[~force_nodes]), initial=0.)),
+                  max_force_limit_bw=limits.max_force_bw,
+                  max_force_rate_limit_bw_s=limits.max_force_rate_bw_s)
+    result['passed'] = bool(result['max_force_bw'] <= limits.max_force_bw+1e-6
+                            and result['min_force_bw'] >= -1e-6
+                            and result['max_force_rate_bw_s'] <= limits.max_force_rate_bw_s+1e-5
+                            and result['max_flight_force_abs_bw'] <= 1e-6)
+    return result
+
+
 def com_positions(model, poses):
     data = mujoco.MjData(model)
     body = model.body('BODY').id
