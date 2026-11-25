@@ -6,7 +6,8 @@ import math
 from .tasks.standing.reward_cfg import RewardCfg
 
 SIDEFLIP_TASKS = ("sideflip", "sideflip_dynamics")
-TASK_NAMES = ("standing", "canter", *SIDEFLIP_TASKS, "jump_forward_b")
+JUMP_TASKS = ("jump_forward_b", "jump_forward_b_third_joint")
+TASK_NAMES = ("standing", "canter", *SIDEFLIP_TASKS, *JUMP_TASKS)
 
 
 @dataclass
@@ -81,13 +82,13 @@ class Config:
         if task != 'standing':
             # 每个关节范围约 ±1.57 rad；相对默认角编码时覆盖整个行程。
             cfg.env.action_scale = math.pi
-        if task in (*SIDEFLIP_TASKS, 'jump_forward_b'):
+        if task in (*SIDEFLIP_TASKS, *JUMP_TASKS):
             cfg.env.height_threshold = 0.15  # m；机身与当前参考帧的世界高度差。
         return cfg
 
 
 def reward_config(task):
-    if task == 'jump_forward_b':
+    if task in JUMP_TASKS:
         from .tasks.jump_forward_b.reward_cfg import RewardCfg as JumpRewardCfg
         return JumpRewardCfg
     if task in SIDEFLIP_TASKS:

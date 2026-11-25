@@ -11,7 +11,7 @@ import torch
 from .build_model import JOINTS
 from .config import Config, from_dict
 from .environment import Environment
-from .optimize_jump import JumpRetarget
+from .optimize_jump import JumpRetarget, joint_balance
 from .reference import Motion
 from .tasks.jump_forward_b.task import ForwardJumpTask
 from .train import make_modules, make_task
@@ -140,8 +140,8 @@ def main():
     assert ForwardJumpTask.reference_path(from_dict(legacy)) == jump.motion_path
     # Same nominal stance, but airborne feet must not contribute a wrench.
     load = np.arange(1., 13.).reshape(4, 3)
-    force = JumpRetarget.contact_force_at_gap(load, np.array([.001, 1e-5, 5e-6, 0.]))
-    np.testing.assert_allclose(force, load * np.array([0., 0., .5, 1.])[:, None])
+    force = JumpRetarget.contact_force_at_gap(load, np.array([.001, 5e-6, 1e-6, -1e-5]))
+    np.testing.assert_allclose(force, load * np.array([0., 0., 1., 1.])[:, None])
     report = JumpRetarget.inspect_export(jump_motion)
     assert report['max_flight_contact_force_n'] < .001
     assert report['max_detached_foot_force_n'] > 10. and not report['passed']
@@ -212,6 +212,14 @@ def main():
     assert force_capacity(response[:, :0], dem, vertical_column, torques) == (0., 0.)
     assert not can_supply(response[:, :0], dem, torques)
     physical = JumpRetarget(kinematic, 36, flight_trim=3, subdivisions=2, preserve_pose=True, motor_vmc=True)
+    np.testing.assert_array_equal(physical.limits, np.tile([12., 12., 2.5], 4))
+    over_limit = kinematic.parents[1] / 'go2_jump_forward_b_0faa132_20261124_224724/motion.npz'
+    try:
+        ForwardJumpTask.require_training_reference(replace(jump_cfg, motion_path=str(over_limit)), allow_unverified=True)
+    except ValueError as exc:
+        assert '固定电机限幅超限' in str(exc)
+    else:
+        raise AssertionError('草稿试训绕过了电机力矩上限')
     assert physical.vertical_plan is None and physical.force_cap is None and physical.force_rate is None
     print('PASS：电机 VMC 容量独立于预设 BW；俯仰、膝和奇异点分别验证，离地足不提供支撑力')
     aligned = JumpRetarget(kinematic, 36, flight_trim=3, subdivisions=2,
@@ -219,6 +227,27 @@ def main():
                            flight_shifts=((2, 1, -1),))
     assert aligned.flights[1] == (physical.flights[1][0]+1, physical.flights[1][1]-1)
     coordinates, forces = aligned.solve(0)  # Project the seed without nonlinear iterations.
+    # Vary one torque in mid-flight. Only the matching joint balance can change.
+    k_air = aligned.flights[0][0]+1
+    local = np.zeros((2, aligned.width))
+    local[:, aligned.torque_slice] = .2
+    tracking, base_balance = aligned.interval(local, k_air, np.zeros(8), 0., explicit_torque=True)
+    local[:, aligned.torque_slice.start+2] += .4
+    same_tracking, next_balance = aligned.interval(local, k_air, np.zeros(8), 0., explicit_torque=True)
+    np.testing.assert_array_equal(tracking, same_tracking)
+    diff = (next_balance-base_balance).reshape(-1, 18)
+    np.testing.assert_array_equal(np.delete(diff, 8, axis=1), 0.)
+    # Even if a sample has zero joint velocity, dry friction absorbs at most 2*dry.
+    assert np.all(diff[:, 8] < -40.)
+    np.testing.assert_allclose(joint_balance(np.array([1., 1., .01, -.2]), np.zeros(4),
+                                             np.array([1., -1., 0., 0.]), .02),
+                               [1.02, .98, 0., -.18])
+    before = aligned.inspect(coordinates, forces)['max_joint_balance_residual_nm']
+    aligned.fit_motor_controls(coordinates, forces)
+    audit = aligned.inspect(coordinates, forces)
+    assert audit['motor_control_ratio'] <= 1.
+    assert audit['max_joint_balance_residual_nm'] <= before + 2e-7
+    print('PASS：独立力矩只改变对应关节方程；全周期有界力矩优化通过加密复查，干摩擦符号正确')
     accel = aligned.spline.accelerations(coordinates, aligned.dt)
     for a, b in aligned.flights:
         np.testing.assert_allclose(accel[a:b+1, :3],

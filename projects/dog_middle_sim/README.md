@@ -62,7 +62,7 @@ bash run.sh middle train --task sideflip --resume latest --cycles 500 --run-name
 
 `jump_forward_b` 从首周期内随机相位初始化，按 50 Hz 采样循环连续样条。播放默认从第 0 相位开始，蓝色模型显示当前时刻的参考姿态。机身高度与同一时刻参考的绝对误差超过 0.15 m，或重力投影 Z 分量差超过 0.8 时触发重置，回合上限 10 s。
 
-旧的 `go2_jump_forward_b_smooth_trial` 仍可用于回放旧检查点，但默认不能用于新训练或续训。正常训练用 `--motion` 指定已通过连续动力学验收的参考；启动前会用当前模型重新检查，不能靠修改 `clip.json` 的状态跳过。试训未验收的草稿时，须每次显式传 `--motion <路径> --allow-unverified-motion`；它只跳过动力学验收，不跳过连续样条和模型匹配检查，不改变轨迹元数据。服务器需要同步该参考的 `motion.npz` 和 `clip.json`，以及任务源码。检查点记录参考路径和指纹。切换参考时请新开训练，不要加 `--resume`。
+旧的 `go2_jump_forward_b_smooth_trial` 仍可用于回放旧检查点，但默认不能用于新训练或续训。正常训练用 `--motion` 指定已通过连续动力学验收的参考；启动前会用当前模型重新检查，不能靠修改 `clip.json` 的状态跳过。试训未验收的草稿时，须每次显式传 `--motion <路径> --allow-unverified-motion`；电机 VMC 草稿仍需通过固定力矩限幅复查。所有草稿都校验连续样条和模型匹配。服务器需要同步该参考的 `motion.npz` 和 `clip.json`，以及任务源码。检查点记录参考路径和指纹。切换参考时请新开训练，不要加 `--resume`。
 
 ```bash
 motion="projects/dog_middle_sim/data/已通过验收的目录/motion.npz"
@@ -72,6 +72,18 @@ bash run.sh middle train --task jump_forward_b --resume latest --cycles 500 --ru
 ```
 
 前跳的奖励权重和尺度可在 [reward_cfg.py](tasks/jump_forward_b/reward_cfg.py) 中独立调整。初值沿用 middle 的运动跟踪奖励。
+
+### 四髋联合优化版
+
+任务 `jump_forward_b_third_joint` 使用 `data/go2_jump_forward_b_third_joint/motion.npz` 与同目录的 `clip.json`，跟踪完整的 1.233 秒三跳周期。第三跳的腾空段已通过采样复核，起落过渡仍有动力学误差。此任务用这份参考训练残差策略，仿真每个物理步均按模型的电机力矩上限执行。
+
+沿用前跳 B 的奖励、随机起始相位和终止条件。训练结果保存在 `logs/jump_forward_b_third_joint/`。从工程根目录运行：
+
+```bash
+bash run.sh middle train --task jump_forward_b_third_joint --num-envs 64 --cycles 500 --run-name third_joint_v1
+bash run.sh middle play --task jump_forward_b_third_joint --checkpoint latest --show-reference
+bash run.sh middle train --task jump_forward_b_third_joint --resume latest --cycles 500 --run-name third_joint_v2
+```
 
 ## 策略关节力矩诊断
 

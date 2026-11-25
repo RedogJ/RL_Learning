@@ -1,0 +1,716 @@
+{
+  "before": {
+    "groups": {
+      "takeoff": [
+        5,
+        48
+      ],
+      "flight": [
+        0,
+        177
+      ],
+      "landing": [
+        27,
+        80
+      ]
+    },
+    "first_failed": {
+      "takeoff": 52.25,
+      "flight": 55.0,
+      "landing": 66.0625
+    },
+    "angular_momentum_span": [
+      0.2699978217295621,
+      0.03782250935762013,
+      0.03877249320827673
+    ],
+    "flight_force_max_N": 9.197539554272157e-05,
+    "min_sole_mm": -1.1552353911149331,
+    "min_mesh_mm": 0.31407874808206393,
+    "max_bend_mm": -34.383362448035044,
+    "max_speed_ratio": 0.7362336336410971,
+    "touch_slip_p50_max_m_s": [
+      0.003568194749336896,
+      0.484463683491129
+    ],
+    "frame71_witness": {
+      "feet": [
+        "FL",
+        "FR",
+        "RL"
+      ],
+      "forces_xyz_N": [
+        [
+          -12.484227823170798,
+          -13.831150609376273,
+          23.49653788146854
+        ],
+        [
+          -14.024521357663449,
+          -8.609629777746585,
+          21.76970736551421
+        ],
+        [
+          15.886414482775937,
+          0.6412836834808247,
+          53.88061842899404
+        ]
+      ],
+      "joint_names": [
+        "FL_UP_joint1",
+        "FL_UP_joint2",
+        "FL_LOW_joint",
+        "FR_UP_joint1",
+        "FR_UP_joint2",
+        "FR_LOW_joint",
+        "RL_UP_joint1",
+        "RL_UP_joint2",
+        "RL_LOW_joint",
+        "RR_UP_joint1",
+        "RR_UP_joint2",
+        "RR_LOW_joint"
+      ],
+      "motor_Nm": [
+        0.671975910834049,
+        4.907969429049535,
+        2.4819522181665383,
+        -4.69756061598403,
+        -0.8402896676308578,
+        -2.349393497981846,
+        -11.913370647199384,
+        0.9969869880048176,
+        2.4819522181665383,
+        -2.4339687071420975,
+        0.3521202542212154,
+        1.1051162091996425
+      ],
+      "peak_ratio": 0.9927808872666153,
+      "tangent_speed_m_s": [
+        0.004130569701585463,
+        0.0030021663811178683,
+        0.01756363757459439
+      ]
+    },
+    "whole_cycle_passed_960Hz": 407,
+    "whole_cycle_min_sole_mm": -1.1552353911149331,
+    "frames": {
+      "52": {
+        "passed": 5,
+        "total": 16,
+        "base": 11,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "53": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "54": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "55": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "56": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "57": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "58": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "59": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "60": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "61": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "62": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "63": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "64": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "65": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "66": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "67": {
+        "passed": 0,
+        "total": 16,
+        "base": 16,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "68": {
+        "passed": 8,
+        "total": 16,
+        "base": 8,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "69": {
+        "passed": 4,
+        "total": 16,
+        "base": 12,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "70": {
+        "passed": 14,
+        "total": 16,
+        "base": 2,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "71": {
+        "passed": 1,
+        "total": 1,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      }
+    }
+  },
+  "after": {
+    "groups": {
+      "takeoff": [
+        24,
+        48
+      ],
+      "flight": [
+        177,
+        177
+      ],
+      "landing": [
+        57,
+        80
+      ]
+    },
+    "first_failed": {
+      "takeoff": 53.5,
+      "landing": 66.125
+    },
+    "angular_momentum_span": [
+      3.6248187444687385e-07,
+      2.968559470531429e-07,
+      9.020660044628537e-08
+    ],
+    "flight_force_max_N": 0.023064829660388416,
+    "min_sole_mm": -0.042484354045423806,
+    "min_mesh_mm": 0.04500992130176962,
+    "max_bend_mm": -30.283142340384536,
+    "max_speed_ratio": 0.4937425832237399,
+    "touch_slip_p50_max_m_s": [
+      0.001929376465472807,
+      2.6194242996696033
+    ],
+    "frame71_witness": {
+      "feet": [
+        "FL",
+        "FR",
+        "RL",
+        "RR"
+      ],
+      "forces_xyz_N": [
+        [
+          -6.326502076366191,
+          -6.327927177800785,
+          11.185291476797959
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -6.571059412459502,
+          -12.748076868720965,
+          19.332420408623936
+        ],
+        [
+          -0.000257097450701832,
+          -0.0006206881523359099,
+          0.000839785018627858
+        ]
+      ],
+      "joint_names": [
+        "FL_UP_joint1",
+        "FL_UP_joint2",
+        "FL_LOW_joint",
+        "FR_UP_joint1",
+        "FR_UP_joint2",
+        "FR_LOW_joint",
+        "RL_UP_joint1",
+        "RL_UP_joint2",
+        "RL_LOW_joint",
+        "RR_UP_joint1",
+        "RR_UP_joint2",
+        "RR_LOW_joint"
+      ],
+      "motor_Nm": [
+        -0.531424823819898,
+        3.066646075924396,
+        1.0887542155327852,
+        0.051179066098365214,
+        -0.878581895233683,
+        -0.759519598331931,
+        -0.661840208118074,
+        5.13286902823713,
+        1.8578095857195944,
+        -0.1480931718501914,
+        -2.101075428405013,
+        1.2150971643078599
+      ],
+      "peak_ratio": 0.7431238342878379,
+      "tangent_speed_m_s": [
+        0.0003960211142326862,
+        0.00022164982040005288,
+        0.0005370013227412871,
+        0.0006186534035474677
+      ]
+    },
+    "whole_cycle_passed_960Hz": 606,
+    "whole_cycle_min_sole_mm": -0.5649761788056977,
+    "frames": {
+      "52": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "53": {
+        "passed": 8,
+        "total": 16,
+        "base": 0,
+        "torque": 8,
+        "geometry_or_joint": 0
+      },
+      "54": {
+        "passed": 0,
+        "total": 16,
+        "base": 3,
+        "torque": 13,
+        "geometry_or_joint": 0
+      },
+      "55": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "56": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "57": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "58": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "59": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "60": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "61": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "62": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "63": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "64": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "65": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "66": {
+        "passed": 5,
+        "total": 16,
+        "base": 11,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "67": {
+        "passed": 4,
+        "total": 16,
+        "base": 12,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "68": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "69": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "70": {
+        "passed": 16,
+        "total": 16,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      },
+      "71": {
+        "passed": 1,
+        "total": 1,
+        "base": 0,
+        "torque": 0,
+        "geometry_or_joint": 0
+      }
+    }
+  },
+  "transition_scales": [
+    0.0,
+    0.0
+  ],
+  "refinement_trials": [
+    {
+      "scales": [
+        0.0,
+        0.0
+      ],
+      "groups": {
+        "takeoff": [
+          24,
+          48
+        ],
+        "flight": [
+          177,
+          177
+        ],
+        "landing": [
+          57,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        1.0,
+        1.0
+      ],
+      "groups": {
+        "takeoff": [
+          43,
+          48
+        ],
+        "flight": [
+          170,
+          177
+        ],
+        "landing": [
+          62,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        0.75,
+        0.75
+      ],
+      "groups": {
+        "takeoff": [
+          3,
+          48
+        ],
+        "flight": [
+          173,
+          177
+        ],
+        "landing": [
+          27,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        0.5,
+        0.5
+      ],
+      "groups": {
+        "takeoff": [
+          2,
+          48
+        ],
+        "flight": [
+          174,
+          177
+        ],
+        "landing": [
+          25,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        0.25,
+        0.25
+      ],
+      "groups": {
+        "takeoff": [
+          9,
+          48
+        ],
+        "flight": [
+          175,
+          177
+        ],
+        "landing": [
+          28,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        1.0,
+        0.5
+      ],
+      "groups": {
+        "takeoff": [
+          43,
+          48
+        ],
+        "flight": [
+          173,
+          177
+        ],
+        "landing": [
+          25,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        0.5,
+        1.0
+      ],
+      "groups": {
+        "takeoff": [
+          2,
+          48
+        ],
+        "flight": [
+          171,
+          177
+        ],
+        "landing": [
+          62,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        0.75,
+        0.25
+      ],
+      "groups": {
+        "takeoff": [
+          3,
+          48
+        ],
+        "flight": [
+          175,
+          177
+        ],
+        "landing": [
+          28,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        0.25,
+        0.75
+      ],
+      "groups": {
+        "takeoff": [
+          9,
+          48
+        ],
+        "flight": [
+          173,
+          177
+        ],
+        "landing": [
+          27,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        0.75,
+        0.0
+      ],
+      "groups": {
+        "takeoff": [
+          3,
+          48
+        ],
+        "flight": [
+          177,
+          177
+        ],
+        "landing": [
+          57,
+          80
+        ]
+      }
+    },
+    {
+      "scales": [
+        0.0,
+        0.75
+      ],
+      "groups": {
+        "takeoff": [
+          24,
+          48
+        ],
+        "flight": [
+          173,
+          177
+        ],
+        "landing": [
+          27,
+          80
+        ]
+      }
+    }
+  ],
+  "flight_angular_momentum_world": [
+    -0.048313285274556216,
+    0.00733118298126019,
+    0.053345499522494684
+  ],
+  "max_root_shift_m": 0.02373916842737248,
+  "max_attitude_change_deg": 4.913629770297488,
+  "max_joint_change_deg": 12.020169603339045
+}

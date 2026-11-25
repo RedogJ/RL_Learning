@@ -1,0 +1,41 @@
+{
+  "before": {
+    "counts_by_contact_mm": {
+      "0.1": {
+        "base": 74
+      },
+      "3.0": {
+        "base": 74
+      }
+    },
+    "air_peak_force_N": 71.41733758449884,
+    "air_peak_moment_component_Nm": 20.87796410836259
+  },
+  "after": {
+    "counts_by_contact_mm": {
+      "0.1": {
+        "base": 74
+      },
+      "3.0": {
+        "base": 74
+      }
+    },
+    "air_peak_force_N": 1.9611985771894216,
+    "air_peak_moment_component_Nm": 24.913178441876966
+  },
+  "exact_spline_air_peak_force_N": 8.455162911876714e-12,
+  "max_com_change_mm": [
+    3.9929860841331886,
+    4.363594183023345,
+    15.979480309550986
+  ],
+  "min_sole_mm": -6.487865800153259e-13,
+  "max_stance_nearest_sole_mm": 6.739550497638292,
+  "min_mesh_mm": -31.08915532659265,
+  "worst_mesh": "FR_UP_collision",
+  "worst_mesh_time_s": 1.2333333333333334,
+  "base_tolerance_N_Nm": [
+    0.27917690400000006,
+    0.041588599136994316
+  ]
+}

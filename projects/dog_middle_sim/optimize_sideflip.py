@@ -363,6 +363,7 @@ def main():
     parser.add_argument('--vmc-max-force-rate-bw-s', type=float, help='竖直总支撑力变化率上限，单位 BW/s')
     parser.add_argument('--continuous', action='store_true', help='用周期质心样条与帧间四足动力学约束重定向前跳')
     parser.add_argument('--continuous-iterations', type=int, default=120, help='连续前跳求解迭代上限')
+    parser.add_argument('--continuous-initial', type=Path, help='从匹配的连续样条及逐足力开始续优化')
     parser.add_argument('--continuous-subdivisions', type=int, default=2, help='每个种子帧时间间隔的样条细分数')
     parser.add_argument('--continuous-flight-trim', type=int, default=1, help='每次腾空两端各让给支撑的种子帧数')
     parser.add_argument('--continuous-stride-scale', type=float, default=1., help='水平位移缩放，足间距保持原尺度')
@@ -381,6 +382,8 @@ def main():
     args = parser.parse_args()
     if (args.continuous_align_events or args.continuous_flight_shift) and not args.continuous_motor_vmc:
         parser.error('起落时刻选项需要 --continuous-motor-vmc')
+    if args.continuous_initial and not args.continuous:
+        parser.error('--continuous-initial 需要 --continuous')
     if args.continuous_motor_vmc:
         if not args.continuous or not args.continuous_preserve_pose:
             parser.error('电机 VMC 需要 --continuous 和 --continuous-preserve-pose')
@@ -422,7 +425,8 @@ def main():
                                hard_vmc=args.continuous_hard_vmc, motor_vmc=args.continuous_motor_vmc,
                                align_events=args.continuous_align_events,
                                flight_shifts=args.continuous_flight_shift, **legacy_limits)
-        solution = problem.solve(args.continuous_iterations, workers=args.continuous_workers)
+        initial = problem.warm_start(args.continuous_initial, args.motion) if args.continuous_initial else None
+        solution = problem.solve(args.continuous_iterations, initial=initial, workers=args.continuous_workers)
     else:
         problem = Sideflip(args.motion, args.flight_intervals, jump_fps=args.jump_fps, vertical_limits=vertical_limits)
         solution = (problem.solve(),)

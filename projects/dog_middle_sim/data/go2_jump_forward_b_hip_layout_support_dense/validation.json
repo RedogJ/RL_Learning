@@ -1,0 +1,12 @@
+{
+  "total": 1184,
+  "passed": 407,
+  "frame71_contiguous_frames": [
+    70.25,
+    77.8125
+  ],
+  "min_sole_mm": -1.1552353911149331,
+  "min_mesh_mm": 0.31407874808206393,
+  "peak_speed_ratio": 0.7362336336410971,
+  "all_knees_keep_direction": true
+}

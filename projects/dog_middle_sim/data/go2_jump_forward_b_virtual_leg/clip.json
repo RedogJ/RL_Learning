@@ -1,0 +1,166 @@
+{
+  "format": "middle_motion_v1",
+  "purpose": "virtual_leg_kinematic_preview",
+  "source_frames": [
+    37,
+    112
+  ],
+  "source": "projects/go2_mujoco_mimic/data/kine2go/solo8_jump_forward_b/motion.npy",
+  "source_sha256": "34ecfa8c89cf1eaec300b58da67be3a237b8f3794fd890f1947a8676844945c1",
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "cycle_delta_yaw_rad": 0.07537216071150746,
+  "joint_cycle_gap_rad": 0.0,
+  "root_translation_scale": 0.908029342963063,
+  "fps": 60.0,
+  "duration_seconds": 1.2333333333333334,
+  "continuous_dynamics_passed": false,
+  "legs": {
+    "FL": {
+      "max_angle_deg": 4.130358654271327e-14,
+      "max_length_error_mm": 1.1102230246251565e-13,
+      "max_step_deg": 15.114366940996504,
+      "direction_projected_frames": 0,
+      "source_extension_clipped_frames": 0,
+      "source_contact_frames": 37,
+      "middle_contact_frames": 22,
+      "matched_contact_frames": 22,
+      "minimum_sole_height_mm": 0.0,
+      "max_speed_ratio": 0.47232396180789754
+    },
+    "FR": {
+      "max_angle_deg": 4.33352423989563e-14,
+      "max_length_error_mm": 1.1102230246251565e-13,
+      "max_step_deg": 12.602949153181072,
+      "direction_projected_frames": 0,
+      "source_extension_clipped_frames": 0,
+      "source_contact_frames": 38,
+      "middle_contact_frames": 5,
+      "matched_contact_frames": 5,
+      "minimum_sole_height_mm": 0.0,
+      "max_speed_ratio": 0.3938421567857943
+    },
+    "RL": {
+      "max_angle_deg": 3.812077083512284e-14,
+      "max_length_error_mm": 1.1102230246251565e-13,
+      "max_step_deg": 14.227299643571817,
+      "direction_projected_frames": 0,
+      "source_extension_clipped_frames": 0,
+      "source_contact_frames": 0,
+      "middle_contact_frames": 0,
+      "matched_contact_frames": 0,
+      "minimum_sole_height_mm": 3.5318326239947573,
+      "max_speed_ratio": 0.5928041572102556
+    },
+    "RR": {
+      "max_angle_deg": 3.3592250802939205e-14,
+      "max_length_error_mm": 1.1102230246251565e-13,
+      "max_step_deg": 11.45624331410993,
+      "direction_projected_frames": 0,
+      "source_extension_clipped_frames": 0,
+      "source_contact_frames": 2,
+      "middle_contact_frames": 18,
+      "matched_contact_frames": 0,
+      "minimum_sole_height_mm": 0.0,
+      "max_speed_ratio": 0.47734347576527025
+    }
+  },
+  "leg_order": [
+    "FL",
+    "FR",
+    "RL",
+    "RR"
+  ],
+  "contact_threshold_m": 0.003,
+  "minimum_nonfoot_height_mm": -31.96057988559975,
+  "worst_mesh": {
+    "geom": "FR_UP_collision",
+    "frame": 74
+  },
+  "radial_range_samples": 1025,
+  "airborne_phases": [
+    {
+      "first_frame": 6,
+      "last_frame": 17,
+      "min_extension_by_leg": [
+        0.4162151985930812,
+        0.32816920883739953,
+        0.5487636206651626,
+        0.43834173221798134
+      ],
+      "max_extension_by_leg": [
+        0.8407602912740392,
+        0.8367142097773673,
+        0.7693854689852179,
+        0.7903065809128007
+      ],
+      "max_angle_error_deg_by_leg": [
+        3.378893538965991e-14,
+        1.6169199762108345e-14,
+        2.5188369911170455e-14,
+        2.232212517851501e-14
+      ],
+      "max_length_error_mm_by_leg": [
+        1.1102230246251565e-13,
+        5.551115123125783e-14,
+        1.1102230246251565e-13,
+        1.1102230246251565e-13
+      ]
+    },
+    {
+      "first_frame": 30,
+      "last_frame": 41,
+      "min_extension_by_leg": [
+        0.428413833023748,
+        0.34226839398021464,
+        0.5565281521092913,
+        0.46320733141277276
+      ],
+      "max_extension_by_leg": [
+        0.858603043864848,
+        0.8397384768037379,
+        0.793396554738498,
+        0.7914074902480422
+      ],
+      "max_angle_error_deg_by_leg": [
+        2.5856528797440948e-14,
+        2.852845719647623e-14,
+        3.43541245976359e-14,
+        2.2527769792068313e-14
+      ],
+      "max_length_error_mm_by_leg": [
+        1.1102230246251565e-13,
+        1.1102230246251565e-13,
+        5.551115123125783e-14,
+        1.1102230246251565e-13
+      ]
+    },
+    {
+      "first_frame": 55,
+      "last_frame": 66,
+      "min_extension_by_leg": [
+        0.42091816297238904,
+        0.3609483729084149,
+        0.5491448096536693,
+        0.4768176400642235
+      ],
+      "max_extension_by_leg": [
+        0.8690030950105075,
+        0.8599865125830767,
+        0.7823521838078441,
+        0.785870760591901
+      ],
+      "max_angle_error_deg_by_leg": [
+        2.1734413589699748e-14,
+        2.3442024270426356e-14,
+        2.2659008071134882e-14,
+        1.9935705543447264e-14
+      ],
+      "max_length_error_mm_by_leg": [
+        5.551115123125783e-14,
+        5.551115123125783e-14,
+        5.551115123125783e-14,
+        5.551115123125783e-14
+      ]
+    }
+  ]
+}

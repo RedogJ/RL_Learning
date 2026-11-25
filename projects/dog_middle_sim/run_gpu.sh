@@ -15,10 +15,14 @@ case "$mode" in
     optimize-sideflip) module=dog_middle_sim.optimize_sideflip ;;
     check-dynamics) module=dog_middle_sim.check_dynamics ;;
     diagnose-torque) module=dog_middle_sim.diagnose_torque ;;
+    third-jump) module=dog_middle_sim.third_jump ;;
+    landing-support) module=dog_middle_sim.landing_support ;;
+    virtual-leg-com) module=dog_middle_sim.virtual_leg_com ;;
+    virtual-leg) module=dog_middle_sim.virtual_leg ;;
     retarget) module=dog_middle_sim.retarget ;;
     build) module=dog_middle_sim.build_model ;;
     check-model) module=dog_middle_sim.check_model ;;
-    *) printf '用法：bash run_gpu.sh [train|play|evaluate|check|pd|reference|retarget|optimize-reference|optimize-sideflip|check-dynamics|diagnose-torque|build|check-model] [参数]\n' >&2; exit 2 ;;
+    *) printf '用法：bash run_gpu.sh [train|play|evaluate|check|pd|reference|third-jump|landing-support|virtual-leg-com|virtual-leg|retarget|optimize-reference|optimize-sideflip|check-dynamics|diagnose-torque|build|check-model] [参数]\n' >&2; exit 2 ;;
 esac
 mkdir -p "$project/logs" "$project/.cache/warp"
 args=("$@")
@@ -31,14 +35,14 @@ for arg in "${args[@]}"; do
 done
 for ((i=0; i<${#args[@]}; i++)); do
     case "${args[i]}" in
-        --resume|--checkpoint|--motion|--source|--output)
+        --resume|--checkpoint|--motion|--source|--continuous-initial|--initial-fit|--output)
             ((i+1<${#args[@]})) || { printf '缺少检查点参数\n' >&2; exit 2; }
             j=$((i+1)); value="${args[j]}"; prefix='' ;;
-        --resume=*|--checkpoint=*|--motion=*|--source=*|--output=*)
+        --resume=*|--checkpoint=*|--motion=*|--source=*|--continuous-initial=*|--initial-fit=*|--output=*)
             j=$i; value="${args[i]#*=}"; prefix="${args[i]%%=*}=" ;;
         *) continue ;;
     esac
-    if [[ ( "$mode" == retarget || "$mode" == optimize-reference || "$mode" == optimize-sideflip ) && "${args[i]%%=*}" == --output ]]; then
+    if [[ ( "$mode" == third-jump || "$mode" == landing-support || "$mode" == virtual-leg-com || "$mode" == virtual-leg || "$mode" == retarget || "$mode" == optimize-reference || "$mode" == optimize-sideflip ) && "${args[i]%%=*}" == --output ]]; then
         absolute="$(realpath -m -- "$value")"
         case "$absolute" in
             "$project/data"/*) args[j]="${prefix}/workspace/projects/dog_middle_sim/data/${absolute#"$project/data"/}" ;;
@@ -65,12 +69,12 @@ if [[ "$model_write" == true ]]; then
     mkdir -p "$repo_dir/assets/dog_middle/simulation"
     extra+=(-v "$repo_dir/assets/dog_middle/simulation:/workspace/assets/dog_middle/simulation")
 fi
-if [[ "$mode" == retarget || "$mode" == optimize-reference || "$mode" == optimize-sideflip ]]; then
+if [[ "$mode" == third-jump || "$mode" == landing-support || "$mode" == virtual-leg-com || "$mode" == virtual-leg || "$mode" == retarget || "$mode" == optimize-reference || "$mode" == optimize-sideflip ]]; then
     mkdir -p "$project/data"
     extra+=(-v "$project/data:/workspace/projects/dog_middle_sim/data")
     extra+=(-e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1)
 fi
-if [[ "$mode" == retarget || "$mode" == optimize-reference ]]; then
+if [[ "$mode" == virtual-leg || "$mode" == retarget || "$mode" == optimize-reference ]]; then
     # 重新映射需要源 Go2 轨迹；侧翻动力学优化只读 middle 参考。
     extra+=(-v "$repo_dir/projects/go2_mujoco_mimic/data:/workspace/projects/go2_mujoco_mimic/data:ro")
 fi

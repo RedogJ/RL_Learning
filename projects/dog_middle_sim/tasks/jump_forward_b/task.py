@@ -28,6 +28,10 @@ class ForwardJumpTask(MotionTrackingTask):
         if allow_unverified:
             if not cfg.motion_path:
                 raise ValueError('试训必须显式指定 --motion。')
+            if motion.metadata.get('contact_force_model') == 'motor_jacobian':
+                from ...optimize_jump import JumpRetarget, require_motor_torque_limit
+
+                require_motor_torque_limit(JumpRetarget.inspect_export(motion))
             return
         if motion.metadata.get('continuous_dynamics_passed') is not True:
             raise ValueError(f'前跳参考未通过连续动力学验收，不能用于训练：{path}。'
@@ -46,3 +50,8 @@ class ForwardJumpTask(MotionTrackingTask):
             raise ValueError(f'前跳参考未通过当前连续动力学复查：{path}；'
                              f'离地足受力峰值 {report["max_detached_foot_force_n"]:.3f} N。'
                              '请运行 middle check-dynamics 查看完整报告。')
+
+
+class ThirdJumpTrackingTask(MotionTrackingTask):
+    """Track the full sampled hip-layout cycle with the coupled third jump."""
+    motion_path = PROJECT / 'data/go2_jump_forward_b_third_joint/motion.npz'

@@ -20,7 +20,7 @@ from .learner import fit_world,imagine,validate_world
 from .tasks.standing.task import StandingTask
 from .tasks.canter.task import CanterTask
 from .tasks.sideflip.task import SideflipTask, DynamicsSideflipTask
-from .tasks.jump_forward_b.task import ForwardJumpTask
+from .tasks.jump_forward_b.task import ForwardJumpTask, ThirdJumpTrackingTask
 from .build_model import JOINTS,OUTPUT
 
 PROJECT=Path(__file__).resolve().parent
@@ -49,6 +49,8 @@ def save(run,payload):
 
 def make_task(cfg,env):
     fk=Kinematics(env.model).to(env.device)
+    if cfg.task == "jump_forward_b_third_joint":
+        return ThirdJumpTrackingTask(cfg,env,fk)
     if cfg.task == "jump_forward_b":
         return ForwardJumpTask(cfg,env,fk)
     if cfg.task == "sideflip_dynamics":
@@ -76,7 +78,7 @@ def main():
     parser.add_argument('--resume')
     parser.add_argument('--motion',type=Path,help='为 jump_forward_b 选择连续前跳轨迹')
     parser.add_argument('--allow-unverified-motion',action='store_true',
-                        help='仅用于 jump_forward_b 试训；必须显式提供 --motion，跳过连续动力学验收')
+                        help='仅用于 jump_forward_b 草稿试训；须指定 --motion，电机 VMC 的力矩硬限仍生效')
     parser.add_argument('--run-name')
     parser.add_argument('--cycles',type=int,default=1000,help='本次追加的 cycle 数')
     for name in ['num-envs','collect-steps','buffer-steps','wm-batch','wm-window','wm-updates',
@@ -128,7 +130,7 @@ def main():
         except (FileNotFoundError, ValueError) as exc:
             parser.error(str(exc))
         if args.allow_unverified_motion:
-            print(f'试训：按请求跳过连续动力学验收：{ForwardJumpTask.reference_path(cfg)}',flush=True)
+            print(f'使用草稿参考试训：{ForwardJumpTask.reference_path(cfg)}',flush=True)
     torch.set_num_threads(4)
     random.seed(tc.seed);np.random.seed(tc.seed);torch.manual_seed(tc.seed)
     if torch.cuda.is_available():

@@ -98,7 +98,7 @@ bash run.sh middle check-dynamics --motion "$base/go2_jump_forward_b_continuous_
 
 预设支撑段里仍按每只脚的球形足底与地面间隙计算可用支撑力；足底离地时，该足的力不进入动力学平衡。加密复查保留原始分配力，以免掩盖问题：足底高于地面超过 1 µm 且力超过 0.10 N 时会拒绝该参考，报告记录最严重的脚、时刻、间隙和力。`jump_forward_b` 正常训练会重跑验收。
 
-实际模型的电机 VMC 用 `--continuous-motor-vmc --continuous-preserve-pose`。它不接受预设 BW 或 BW/s，也不加 PD 约束：各足地面力通过 $J_i^T f_i$ 进入浮动基逆动力学，受模型摩擦锥、全部 12 台电机的力矩/转速范围及接触几何限制。支撑段内也逐足检查，禁止非足部借力。`--motor-vmc` 复查用实际贴地脚独立分配力，并单独放开质心竖直加速度来求瞬时力范围。该范围使用外近似摩擦锥，只能用于证伪及估算上界，不是整段可达到的冲量；`null` 范围代表其他约束已无解，范围的上端为 `null` 代表该点线性模型无有限上界。没有执行器速率标定，不把力变化率当硬件限值。当前使用独立的 URDF effort/velocity 限幅，尚不包含实测的速度–力矩曲线。诊断同时区分质心所需冲量与剔除离地力后的积分；未通过全身验收时，二者均不能当成电机可实现的冲量。
+实际模型的电机 VMC 用 `--continuous-motor-vmc --continuous-preserve-pose`。它不接受预设 BW 或 BW/s，也不加 PD 约束：各足地面力通过 $J_i^T f_i$ 进入浮动基逆动力学，受模型摩擦锥、全部 12 台电机的力矩/转速范围及接触几何限制。支撑段内也逐足检查，禁止非足部借力。`--motor-vmc` 复查用实际贴地脚独立分配力，并单独放开质心竖直加速度来求瞬时力范围。该范围使用外近似摩擦锥，只能用于证伪及估算上界，不是整段可达到的冲量；`null` 范围代表其他约束已无解，范围的上端为 `null` 代表该点线性模型无有限上界。没有执行器速率标定，不把力变化率当硬件限值。当前使用固定的模型峰值力矩和 URDF 转速限幅，尚不包含实测的速度–力矩曲线。诊断同时区分质心所需冲量与剔除离地力后的积分；未通过全身验收时，二者均不能当成电机可实现的冲量。
 
 ```bash
 base=projects/dog_middle_sim/data
@@ -107,6 +107,10 @@ bash run.sh middle optimize-jump --continuous --continuous-motor-vmc --continuou
   --continuous-smoothness 3 --continuous-workers 8 --output "$base/go2_jump_forward_b_motor_vmc"
 bash run.sh middle check-dynamics --motor-vmc --motion "$base/go2_jump_forward_b_motor_vmc/motion.npz"
 ```
+
+middle 的电机 VMC 强制使用每腿两台髋电机 ±12 N·m、膝电机 ±2.5 N·m，并校验 MJCF 的传动和执行器范围。最终求解和加密复查都将足底间隙大于 1 µm 的支撑力计为零。有力矩序列时，滑动关节按速度方向计入干摩擦，静止关节按静摩擦区间复核。旧参考缺少力矩序列时沿用保守的干摩擦余量。每个样条节点求解 12 个有界电机力矩，与机身、关节和逐足支撑力一起更新。节点间线性插值，整个周期都遵守电机限幅。联合迭代结束后，固定这条轨迹与足底力，对每个电机再解一次有界线性规划，使 33 点加密网格上的最大关节方程误差尽可能小。每段取 33 个位置，根据 MuJoCo 质量矩阵、偏置、被动力和贴地足力独立重算，逐关节核对所需力矩与求得力矩的差值（允许 0.02 N·m）。越过额定限幅时，草稿模式也不能导出这条电机参考。历史电机草稿用于试训时会重新检查力矩。
+
+同一动作与接触时序下，可以用 `--continuous-initial <已有参考的 motion.npz>` 续优化。这会恢复关节、机身和逐足力的样条节点以及支撑锚点，直接使用最终接触阈值。带有 motor_torques_nm 的参考同时恢复 12 路有界控制。上一次加密检查发现的区间内力矩峰值会加入求解采样点。
 
 若要重算与真实接触对齐的起落，增加 `--continuous-align-events`：在起落节点由当时姿势的最低足底反算质心高度，并与腾空抛物线一起作为等式约束。加密复查要求支撑侧在规定时刻附近仍有接触、腾空段足部不穿地；只碰到单个节点不算落地。可重复传 `--continuous-flight-shift <跳次> <离地偏移> <落地偏移>` 测试不同窗口，例如 `--continuous-flight-shift 2 1 -1` 把第二跳的腾空窗口缩短两个样条节点（不缩短整个周期）。周期三跳、方向和水平位移仍按保姿态模式检查；改变窗口不保证跳高或力矩会下降，需比较实算最高点、冲量和全身约束。
 
@@ -142,3 +146,14 @@ bash run.sh middle optimize-jump --continuous --continuous-hard-vmc \
 四足顺序 FL、FR、RL、RR。每个周期最后一帧是下一周期起点，
 关节角重复第一帧，但根部保留前进位移；`reference.Motion` 用 SE(2) 接续，不能简单取模重置。
 加载时验证模型哈希与关节顺序。修改了 MJCF 后需重新映射。
+
+### 前跳 B 的虚拟腿运动学预览
+
+`go2_jump_forward_b_virtual_leg` 取 Kine2Go 前跳 B 的 [37, 112) 帧，以 60 Hz 生成一段含周期端点的三跳。杆从第一髋轴的锚点指向脚掌碰撞球心，方向用机身坐标表示。每帧沿该方向采样 1025 个长度并检查解析逆解与三个关节的角度范围。将 Go2 在所属可达区间内的相对伸展比例映射到 middle 在对应方向的最长连续可达区间。选取周期连续的逆解时检查逐步关节限速，并计入腿部碰撞网格的穿地量。
+
+机身朝向沿用跨模型坐标变换，水平位移按两台机器人杆长比的中位数缩放。竖直平移按源动作最低足底的非负离地高度缩放对齐。`clip.json` 记录分腿误差、逐足近地帧数及非足部最低高度。近地统计采用 3 mm 几何阈值。此版本用于检查运动学映射。
+
+```bash
+bash run.sh middle reference --motion projects/dog_middle_sim/data/go2_jump_forward_b_virtual_leg/motion.npz --speed 0.5
+bash run.sh middle virtual-leg --output projects/dog_middle_sim/data/go2_jump_forward_b_virtual_leg_rebuild
+```
