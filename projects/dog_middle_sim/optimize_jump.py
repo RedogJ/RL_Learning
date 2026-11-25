@@ -312,7 +312,8 @@ class JumpRetarget:
         t = np.clip(1. - gap/_CONTACT_SOFT_MARGIN_M, 0., 1.)
         return force*(t*t*(3.-2.*t))[:, None]
 
-    def node(self, q, qd, qdd, force, anchor, contact_slack, need_contact=False):
+    def node(self, q, qd, qdd, force, anchor, contact_slack, need_contact=False,
+             hard_motor_limits=False):
         d = self.data
         m = self.model
         pose, vel, acc = self.spline.state(q, qd, qdd)
@@ -332,11 +333,13 @@ class JumpRetarget:
         min_mesh = min(d.geom_xpos[g, 2] + np.min(vertices @ d.geom_xmat[g].reshape(3, 3)[2])
                        for g, vertices in self.meshes)
         parts = [demand[:3]/.18, demand[3:6]/.018,
-                 np.maximum(np.abs(torque) + m.dof_frictionloss[6:] - .97*self.limits, 0)/.045,
                  np.maximum(np.abs(vel[6:]) - self.speed, 0)/.05,
                  np.maximum(self.bounds[:, 0]-pose[7:], 0)/.001,
                  np.maximum(pose[7:]-self.bounds[:, 1], 0)/.001,
                  np.array([min(min_mesh, 0.)/(.00004 if self.motor_vmc else .00015)])]
+        motor_excess = np.abs(torque) + m.dof_frictionloss[6:] - self.limits
+        if not hard_motor_limits:
+            parts.append(np.maximum(motor_excess + .03*self.limits, 0)/.045)
         if need_contact:
             # One sample on the support side of each event must also touch.
             # Equality at the endpoint alone could still leave a grazing event.
@@ -353,7 +356,8 @@ class JumpRetarget:
                           np.maximum(np.linalg.norm(force[:, :2], axis=1)-.98*self.mu*force[:, 2], 0.)/.15])
             if not self.motor_vmc:
                 parts.append(np.array([max(force[:, 2].sum()-self.force_cap*self.weight, 0.)/.3]))
-        return np.concatenate(parts)
+        residual = np.concatenate(parts)
+        return (residual, motor_excess) if hard_motor_limits else residual
 
     def plant_position(self, k, adjustment):
         shift = np.zeros((4, 3))
@@ -362,7 +366,7 @@ class JumpRetarget:
             shift = shift @ self.spline.rotation
         return self.fixed_feet[k]+shift
 
-    def interval(self, x, k, adjustment, contact_slack):
+    def interval(self, x, k, adjustment, contact_slack, hard_motor_limits=False):
         ids = np.array([k, (k+1) % self.n])
         q = self.seed[ids] + self.q_scale*x[:, :18]
         a = self.a_scale*x[:, 18:36]
@@ -388,25 +392,39 @@ class JumpRetarget:
             # Acceleration is linear on each cubic interval, including the
             # rotated interval at the periodic seam. Its slope is the jerk.
             parts.append(self.smoothness*(a[1]-a[0])/(self.dt*_JERK_SCALE))
+        motor_excess = []
         for u in self.samples:
             frame = self.spline.cubic(q[0], q[1], a[0], a[1], self.dt, u)
             force = (1-u)*f[0]+u*f[1]
             need_contact = self.align_events and (k, u) in self.event_stance_samples
-            parts.append(self.node(*frame, force, anchor if u == 0. or stance else None, contact_slack, need_contact))
-        return np.concatenate(parts)
+            node = self.node(*frame, force, anchor if u == 0. or stance else None, contact_slack,
+                             need_contact, hard_motor_limits)
+            if hard_motor_limits:
+                node_residual, node_motor_excess = node
+                motor_excess.append(node_motor_excess)
+                parts.append(node_residual)
+            else:
+                parts.append(node)
+        residual = np.concatenate(parts)
+        return (residual, np.concatenate(motor_excess)) if hard_motor_limits else residual
 
-    def evaluate_block(self, x, columns, start, stop, contact_slack):
-        residuals, matrices = [], []
+    def evaluate_block(self, x, columns, start, stop, contact_slack, hard_motor_limits=False):
+        residuals, matrices, motor_excesses, motor_matrices = [], [], [], []
         for k in range(start, stop):
             ids = np.array([k, (k+1) % self.n])
             local = x[ids].copy()
             anchor_node = self.anchor_node[k]
             adjustment = x[anchor_node, self.anchor_slice].copy() if anchor_node >= 0 else np.zeros(8)
-            base = self.interval(local, k, adjustment, contact_slack)
+            interval = self.interval(local, k, adjustment, contact_slack, hard_motor_limits)
+            if hard_motor_limits:
+                base, base_motor_excess = interval
+                motor_excesses.append(base_motor_excess)
+            else:
+                base = interval
             residuals.append(base)
             if columns is None:
                 continue
-            derivatives, indices = [], []
+            derivatives, motor_derivatives, indices = [], [], []
             for j, i in enumerate(ids):
                 for c in range(self.width):
                     col = columns[i, c]
@@ -414,21 +432,39 @@ class JumpRetarget:
                         continue
                     step = 2e-6
                     local[j, c] += step
-                    derivatives.append((self.interval(local, k, adjustment, contact_slack)-base)/step)
+                    perturbed = self.interval(local, k, adjustment, contact_slack, hard_motor_limits)
+                    if hard_motor_limits:
+                        perturbed, perturbed_motor_excess = perturbed
+                        motor_derivatives.append((perturbed_motor_excess-base_motor_excess)/step)
+                    derivatives.append((perturbed-base)/step)
                     indices.append(col)
                     local[j, c] -= step
             if anchor_node >= 0:
                 for index, col in enumerate(columns[anchor_node, self.anchor_slice]):
                     step = 2e-6
                     adjustment[index] += step
-                    derivatives.append((self.interval(local, k, adjustment, contact_slack)-base)/step)
+                    perturbed = self.interval(local, k, adjustment, contact_slack, hard_motor_limits)
+                    if hard_motor_limits:
+                        perturbed, perturbed_motor_excess = perturbed
+                        motor_derivatives.append((perturbed_motor_excess-base_motor_excess)/step)
+                    derivatives.append((perturbed-base)/step)
                     indices.append(col)
                     adjustment[index] -= step
             vals = sparse.coo_matrix(np.asarray(derivatives).T)
             matrices.append(sparse.csr_matrix((vals.data,(vals.row,np.asarray(indices)[vals.col])),
                                               shape=(len(base), int(columns.max()+1))))
+            if hard_motor_limits:
+                motor_vals = sparse.coo_matrix(np.asarray(motor_derivatives).T)
+                motor_matrices.append(sparse.csr_matrix(
+                    (motor_vals.data, (motor_vals.row, np.asarray(indices)[motor_vals.col])),
+                    shape=(len(base_motor_excess), int(columns.max()+1))))
         result = np.concatenate(residuals)
-        return result if columns is None else (result, sparse.vstack(matrices, format='csr'))
+        if columns is None:
+            return (result, np.concatenate(motor_excesses)) if hard_motor_limits else result
+        matrix = sparse.vstack(matrices, format='csr')
+        if hard_motor_limits:
+            return result, matrix, np.concatenate(motor_excesses), sparse.vstack(motor_matrices, format='csr')
+        return result, matrix
 
     def solve(self, iterations, initial=None, workers=1):
         if workers == 1:
@@ -443,14 +479,43 @@ class JumpRetarget:
             _WORKER_PROBLEM = None
 
     def _solve(self, iterations, initial, pool=None, workers=1):
-        def evaluate(values, columns=None, *, contact_slack):
+        def evaluate(values, columns=None, *, contact_slack, hard_motor_limits=False,
+                     multipliers=None, penalty=500., constraints_only=False):
             if pool is None or columns is None:
-                return self.evaluate_block(values, columns, 0, self.n, contact_slack)
-            boundaries = np.linspace(0, self.n, min(workers, self.n)+1, dtype=int)
-            blocks = [(values, columns, start, stop, contact_slack)
-                      for start, stop in zip(boundaries, boundaries[1:])]
-            residuals, matrices = zip(*pool.map(_evaluate_block, blocks))
-            return np.concatenate(residuals), sparse.vstack(matrices, format='csr')
+                result = self.evaluate_block(values, columns, 0, self.n, contact_slack, hard_motor_limits)
+                if columns is None:
+                    if hard_motor_limits:
+                        residual, constraints = result
+                        if constraints_only:
+                            return constraints
+                        augmented = np.maximum(multipliers + penalty*constraints, 0.)/np.sqrt(penalty)
+                        return np.r_[residual, augmented]
+                    return result
+                if hard_motor_limits:
+                    residual, jac, constraints, constraint_jac = result
+                else:
+                    return result
+            else:
+                boundaries = np.linspace(0, self.n, min(workers, self.n)+1, dtype=int)
+                blocks = [(values, columns, start, stop, contact_slack, hard_motor_limits)
+                          for start, stop in zip(boundaries, boundaries[1:])]
+                results = pool.map(_evaluate_block, blocks)
+                if hard_motor_limits:
+                    residuals, matrices, constraints, constraint_matrices = zip(*results)
+                    residual = np.concatenate(residuals)
+                    jac = sparse.vstack(matrices, format='csr')
+                    constraints = np.concatenate(constraints)
+                    constraint_jac = sparse.vstack(constraint_matrices, format='csr')
+                else:
+                    residuals, matrices = zip(*results)
+                    return np.concatenate(residuals), sparse.vstack(matrices, format='csr')
+            if not hard_motor_limits:
+                return result
+            active = multipliers + penalty*constraints > 0.
+            scale = np.sqrt(penalty)
+            augmented = np.maximum(multipliers + penalty*constraints, 0.)/scale
+            augmented_jac = sparse.diags(active.astype(float)*scale) @ constraint_jac
+            return np.r_[residual, augmented], sparse.vstack([jac, augmented_jac], format='csr'), constraints
 
         x = np.zeros((self.n, self.width))
         for i in range(4):
@@ -575,51 +640,91 @@ class JumpRetarget:
         slacks = (.015, .005, .0015, .0004, 0.)[-min(iterations, 5):]
         relaxed_iters = iterations // (len(slacks)+2)
         budgets = [relaxed_iters]*(len(slacks)-1) + [iterations-relaxed_iters*(len(slacks)-1)]
+        motor_multipliers = np.zeros(self.n*len(self.samples)*len(JOINTS))
+        motor_penalty = 500.
+        previous_motor_violation = np.inf
         for contact_slack, budget in zip(slacks, budgets):
-            damping = 1.
-            for it in range(budget):
-                residual, jac = evaluate(x, cols, contact_slack=contact_slack)
-                cost = residual @ residual
-                print(f'连续动力学 接触松弛 {1000*contact_slack:g} mm  迭代 {it:3d}  残差平方和 {cost:.5g}', flush=True)
-                jac = jac @ adaptive_transform(x)
-                system = jac.T @ jac
-                gradient = jac.T @ residual
-                accepted = False
-                for _ in range(6):
-                    normal = system+damping*sparse.eye(len(gradient), format='csr')
-                    if self.preserve_pose:
-                        current = x[independent]
-                        active = (((current >= upper-1e-10) & (gradient < 0))
-                                  | ((current <= -upper+1e-10) & (gradient > 0)))
-                        step = np.zeros_like(gradient)
-                        step[~active] = spsolve(normal[~active][:, ~active].tocsc(), -gradient[~active])
+            if budget == 0:
+                continue
+            hard_motor_limits = self.motor_vmc and contact_slack == 0.
+            outer_count = min(10, budget) if hard_motor_limits else 1
+            chunk_sizes = [budget//outer_count + (i < budget % outer_count) for i in range(outer_count)]
+            for outer, chunk_size in enumerate(chunk_sizes):
+                damping = 1.
+                for it in range(chunk_size):
+                    evaluation = evaluate(x, cols, contact_slack=contact_slack,
+                                          hard_motor_limits=hard_motor_limits,
+                                          multipliers=motor_multipliers, penalty=motor_penalty)
+                    if hard_motor_limits:
+                        residual, jac, current_motor_excess = evaluation
                     else:
-                        step = spsolve(normal.tocsc(), -gradient)
-                    for scale in (1., .5, .25, .125, .0625):
-                        trial = x.copy()
-                        trial[independent] += scale*step
+                        residual, jac = evaluation
+                    cost = residual @ residual
+                    phase = f'增广约束 {outer+1}/{outer_count}' if hard_motor_limits else ''
+                    print(f'连续动力学 接触松弛 {1000*contact_slack:g} mm  {phase} 迭代 {it:3d}  残差平方和 {cost:.5g}',
+                          flush=True)
+                    jac = jac @ adaptive_transform(x)
+                    system = jac.T @ jac
+                    gradient = jac.T @ residual
+                    accepted = False
+                    for _ in range(6):
+                        normal = system+damping*sparse.eye(len(gradient), format='csr')
                         if self.preserve_pose:
-                            np.clip(trial[:, 3:18], -self.pose_bound, self.pose_bound, out=trial[:, 3:18])
-                        enforce_spline(trial)
-                        if self.vertical_plan is not None:
-                            try:
-                                enforce_vertical(trial, self.seed[:, 2]+self.q_scale[2]*x[:, 2])
-                            except ValueError:
-                                continue
-                        res = evaluate(trial, contact_slack=contact_slack)
-                        next_cost = res @ res
-                        if next_cost < cost:
-                            accepted = True
+                            current = x[independent]
+                            active = (((current >= upper-1e-10) & (gradient < 0))
+                                      | ((current <= -upper+1e-10) & (gradient > 0)))
+                            step = np.zeros_like(gradient)
+                            step[~active] = spsolve(normal[~active][:, ~active].tocsc(), -gradient[~active])
+                        else:
+                            step = spsolve(normal.tocsc(), -gradient)
+                        for scale in (1., .5, .25, .125, .0625):
+                            trial = x.copy()
+                            trial[independent] += scale*step
+                            if self.preserve_pose:
+                                np.clip(trial[:, 3:18], -self.pose_bound, self.pose_bound, out=trial[:, 3:18])
+                            enforce_spline(trial)
+                            if self.vertical_plan is not None:
+                                try:
+                                    enforce_vertical(trial, self.seed[:, 2]+self.q_scale[2]*x[:, 2])
+                                except ValueError:
+                                    continue
+                            res = evaluate(trial, contact_slack=contact_slack,
+                                           hard_motor_limits=hard_motor_limits,
+                                           multipliers=motor_multipliers, penalty=motor_penalty)
+                            next_cost = res @ res
+                            if hard_motor_limits:
+                                trial_motor_excess = evaluate(
+                                    trial, contact_slack=contact_slack, hard_motor_limits=True,
+                                    constraints_only=True)
+                                current_violation = np.linalg.norm(np.maximum(current_motor_excess, 0.))
+                                trial_violation = np.linalg.norm(np.maximum(trial_motor_excess, 0.))
+                                currently_feasible = current_motor_excess.max(initial=0.) <= 1e-6
+                                acceptable_constraints = (
+                                    trial_motor_excess.max(initial=0.) <= 1e-6 if currently_feasible
+                                    else trial_violation < current_violation*(1.-1e-6))
+                                accepted = acceptable_constraints and next_cost < cost
+                            else:
+                                accepted = next_cost < cost
+                            if accepted:
+                                break
+                        if accepted:
+                            x = trial
+                            damping = max(.012, damping*.5) if scale >= .5 else damping*2
+                            if cost-next_cost < 2e-6*(1+cost):
+                                break
+                        else:
+                            damping *= 10
                             break
-                    if accepted:
-                        break
-                    damping *= 10
-                if not accepted:
-                    break
-                x = trial
-                damping = max(.012, damping*.5) if scale >= .5 else damping*2
-                if cost-next_cost < 2e-6*(1+cost):
-                    break
+                if hard_motor_limits:
+                    motor_excess = evaluate(x, contact_slack=contact_slack, hard_motor_limits=True,
+                                            constraints_only=True)
+                    max_violation = max(0., float(motor_excess.max(initial=0.)))
+                    motor_multipliers = np.maximum(motor_multipliers+motor_penalty*motor_excess, 0.)
+                    print(f'电机力矩约束迭代点（非最终候选）：最大超限 {max_violation:.4f} N·m，'
+                          f'增广系数 {motor_penalty:g}', flush=True)
+                    if max_violation > max(.001, .75*previous_motor_violation):
+                        motor_penalty = min(motor_penalty*5., 1e6)
+                    previous_motor_violation = max_violation
         q, _, f = self.unpack(x)
         for k in np.flatnonzero(self.anchor_node >= 0):
             self.fixed_feet[k] = self.plant_position(k, x[self.anchor_node[k], self.anchor_slice])
