@@ -1,0 +1,26 @@
+{
+  "format": "middle_motion_v1",
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "source": "projects/go2_mujoco_mimic/data/go2_flip_to/sideflip_left_30hz/motion.npy",
+  "source_sha256": "dea36c1da0e09c60011ccc4beb31227a4757b3a25fd4f90666971384a7a40ce5",
+  "source_frames": [
+    0,
+    77
+  ],
+  "fps": 30.0,
+  "duration_seconds": 2.533333333333333,
+  "joint_cycle_gap_rad": 0.0,
+  "cycle_delta_yaw_rad": 0.0,
+  "continuous_dynamics_passed": false,
+  "purpose": "virtual_leg_kinematic_preview",
+  "hip_mapping": "moving_four_pitch_pivots",
+  "airborne_phases": [
+    {
+      "first_frame": 30,
+      "last_frame": 46
+    }
+  ],
+  "max_speed_ratio": 0.5143519350835973,
+  "max_foot_layout_residual_mm": 36.90226839337414,
+  "rms_foot_layout_residual_mm": 18.454144077888543
+}

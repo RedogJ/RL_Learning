@@ -58,6 +58,26 @@ bash run.sh middle train --task sideflip --resume latest --cycles 500 --run-name
 
 训练从参考的随机相位开始，按 50 Hz 连续跟踪循环轨迹；默认策略回放从第 0 帧开始。每个控制步比较实际机身和同一时刻参考机身的高度，绝对差超过 0.15 m 或重力投影 Z 分量差超过 0.8 时触发 fallen。回合最长 10 s。世界模型想象使用对应的软终止。奖励配置在 `tasks/sideflip/reward_cfg.py`，检查点在 `logs/sideflip/`。
 
+### 虚拟腿与活动髋布局的左侧翻参考
+
+从 Go2 的 30 Hz 左侧翻映射四个活动髋和髋到脚的虚拟腿，再用源动作的四足支撑时序优化 Middle 的位姿和接触力。在工程根目录播放或复核已有结果：
+
+```bash
+data=projects/dog_middle_sim/data
+motion="$data/go2_sideflip_left_virtual_hips_dynamics/motion.npz"
+bash run.sh middle reference --motion "$motion" --speed 0.5
+bash run.sh middle check-dynamics --motion "$motion" --include-seam
+```
+
+重新生成时给两步选择新的输出目录：
+
+```bash
+data=projects/dog_middle_sim/data
+source_motion=projects/go2_mujoco_mimic/data/go2_flip_to/sideflip_left_30hz/motion.npy
+bash run.sh middle virtual-leg --hip-layout --source "$source_motion" --output "$data/sideflip_hips_trial"
+bash run.sh middle optimize-sideflip --motion "$data/sideflip_hips_trial/motion.npz" --output "$data/sideflip_hips_trial_dynamics"
+```
+
 ## 连续前跳 B 训练
 
 `jump_forward_b` 从首周期内随机相位初始化，按 50 Hz 采样循环连续样条。播放默认从第 0 相位开始，蓝色模型显示当前时刻的参考姿态。机身高度与同一时刻参考的绝对误差超过 0.15 m，或重力投影 Z 分量差超过 0.8 时触发重置，回合上限 10 s。

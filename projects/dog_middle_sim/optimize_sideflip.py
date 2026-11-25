@@ -2,16 +2,18 @@
 import argparse
 import hashlib
 import json
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import mujoco
 import numpy as np
 from scipy import sparse
+from scipy.optimize import least_squares
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import ConvexHull
 
-from .build_model import JOINTS, LEGS, OUTPUT
+from .build_model import JOINTS, LEGS, OUTPUT, SOURCE as MIDDLE_URDF
 from .check_dynamics import DEFAULT, inspect, required_force
 from .config import EnvCfg
 from .reference import Motion
@@ -25,6 +27,11 @@ class Sideflip:
         with np.load(source, allow_pickle=False) as f:
             self.archive = dict(f)
         support = self.archive['stance']
+        self.hip_seed = (motion.metadata.get('hip_mapping') == 'moving_four_pitch_pivots'
+                         and motion.metadata.get('purpose') == 'virtual_leg_kinematic_preview'
+                         and jump_fps is None)
+        if self.hip_seed:
+            support = self.archive['source_foot_bottom_z'] <= .003
         self.periodic_jump = jump_fps is not None
         self.control = EnvCfg()
         self.vertical_limits = vertical_limits
@@ -78,7 +85,11 @@ class Sideflip:
         self.feet = np.array([m.geom(f'{leg}_foot_sphere').id for leg in LEGS])
         self.sites = [m.site(f'{leg}_sole').id for leg in LEGS]
         self.limits = m.actuator_ctrlrange[:, 1]
-        self.vmax = np.asarray(motion.metadata['urdf_velocity_limits_rad_s'])
+        if self.hip_seed:
+            urdf = ET.parse(MIDDLE_URDF)
+            self.vmax = np.array([float(urdf.find(f"./joint[@name='{j}']/limit").get('velocity')) for j in JOINTS])
+        else:
+            self.vmax = np.asarray(motion.metadata['urdf_velocity_limits_rad_s'])
         self.mu = np.maximum(m.geom_friction[self.feet, 0], m.geom('ground').friction[0])
         self.bounds = m.jnt_range[[m.joint(j).id for j in JOINTS]]
         self.knee_indices = np.array([i for i, j in enumerate(JOINTS) if j.endswith('_LOW_joint')])
@@ -95,6 +106,8 @@ class Sideflip:
             mujoco.mj_kinematics(m, self.data)
             self.planted.append(self.bottom())
         self.planted = np.array(self.planted)
+        if self.hip_seed:
+            self.fit_sideflip_stance()
         if self.periodic_jump:
             # 支撑段足端严格锁在着地位置与地平面，杜绝滑移和虚空支撑
             for s, e in [(0, 6), (18, 31), (42, 56), (67, len(self.seed))]:
@@ -105,6 +118,31 @@ class Sideflip:
         self.ranges = (np.r_[np.full(3, .08), np.full(3, .5), np.full(12, .6)]
                        if self.periodic_jump else np.r_[np.full(3, .06), np.full(3, .4), np.full(12, .35)])
         self.offset = np.r_[0, np.cumsum([18+3*s.sum() for s in self.stance[1:-1]])]
+
+    def fit_sideflip_stance(self):
+        """Plant all four feet before takeoff and after landing, including the fixed end nodes."""
+        air = np.flatnonzero(~self.stance.any(axis=1))
+        self.planted[:air[0]] = self.planted[0]
+        self.planted[air[-1]+1:] = self.planted[-1]
+        self.planted[:, :, 2] = 0.
+
+        def residual(x, pose, footprint):
+            self.data.qpos[:] = pose
+            self.data.qpos[2] += x[0]
+            self.data.qpos[7:] = x[1:]
+            mujoco.mj_kinematics(self.model, self.data)
+            return np.r_[((self.bottom()-footprint)/.00002).ravel(),
+                         x[0]/.02, (x[1:]-pose[7:])/.3]
+
+        bounds = np.r_[-np.inf,self.bounds[:,0]], np.r_[np.inf,self.bounds[:,1]]
+        for k in np.flatnonzero(self.stance.any(axis=1)):
+            pose = self.seed[k].copy()
+            result = least_squares(residual, np.r_[0.,pose[7:]], bounds=bounds,
+                                   args=(pose, self.planted[k]))
+            if not result.success:
+                raise RuntimeError(f'第 {k} 帧支撑脚初始化失败：{result.message}')
+            self.seed[k,2] += result.x[0]
+            self.seed[k,7:] = result.x[1:]
 
     def smooth_takeoff_z(self, start, end):
         n = end - start + 1
@@ -318,18 +356,30 @@ class Sideflip:
         def interp(values):
             return np.stack([np.interp(self.phase, np.arange(len(values)), v)
                              for v in values.reshape(len(values), -1).T], axis=1).reshape((-1, *values.shape[1:]))
-        rel = interp(self.archive['relative_feet_body'])
-        centers = np.array(motion.metadata['foot_centers_body_m'])
+        if self.hip_seed:
+            local = interp(self.archive['layout_foot_targets_body'])
+            centers = local[:-1].mean(axis=0)
+            rel = local - centers
+            phase_height = interp(self.archive['source_foot_bottom_z'])
+        else:
+            rel = interp(self.archive['relative_feet_body'])
+            centers = np.array(motion.metadata['foot_centers_body_m'])
+            phase_height = interp(self.archive['phase_height'])
         targets = np.stack([rotation(q[3:7]).apply(centers+r)+q[:3] for q, r in zip(poses, rel)])
         targets[:, :, 2] -= m.geom_size[self.feet, 0]
         times = np.arange(len(poses))*self.dt
         np.savez_compressed(dest/'motion.npz', qpos=poses, qvel=vel, joint_names=np.array(JOINTS),
                             times=times, fps=1/self.dt, target_feet=targets, actual_feet=actual,
                             foot_ground_height=low, stance=self.output_stance, relative_feet_body=rel,
-                            phase_height=interp(self.archive['phase_height']), root_reference=self.output_seed[:, :7])
+                            phase_height=phase_height, root_reference=self.output_seed[:, :7])
         meta = {k:v for k,v in motion.metadata.items() if k not in ('before','after','solver_iterations')}
         meta.update(frames=len(times), fps=1/self.dt, duration_seconds=times[-1], seed_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                     dynamics_method='full_body_three_frame_collocation', original_frame_at_node=self.phase.tolist())
+        if self.hip_seed:
+            meta.update(purpose='hip_layout_sideflip_collocation', foot_centers_body_m=centers.tolist(),
+                        urdf_velocity_limits_rad_s=self.vmax.tolist(), parent_reference=source.parent.name)
+            for key in ('airborne_phases','max_speed_ratio','max_foot_layout_residual_mm','rms_foot_layout_residual_mm'):
+                meta.pop(key, None)
         if self.vertical_limits is not None:
             report = inspect_vertical(m, poses, self.output_stance, self.dt, self.vertical_limits)
             meta['vertical_vmc'] = {key: report[key] for key in (

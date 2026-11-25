@@ -127,11 +127,18 @@ def continuous_angles(branches, nominal, floor_cost=None, step_limit=None):
     return np.vstack([result, result[0]])
 
 
-def retarget(dest):
-    config = json.loads(SOURCE.with_name('config.json').read_text())
-    start, stop = config['policy_cfg']['motion_range']
-    frames = np.load(SOURCE)[start:stop].astype(float)
-    fps = float(json.loads(SOURCE.with_name('clip.json').read_text())['fps'])
+def retarget(dest, source=SOURCE):
+    frames = np.load(source, allow_pickle=False)
+    if frames.ndim != 2 or frames.shape[1] != 61 or not np.isfinite(frames).all():
+        raise ValueError('需要有限的 Go2 (T, 61) 参考轨迹')
+    config_path = source.with_name('config.json')
+    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    start, stop = config.get('policy_cfg', {}).get('motion_range', [0, len(frames)])
+    start, stop, _ = slice(start, stop).indices(len(frames))
+    frames = frames[start:stop].astype(float)
+    fps = float(json.loads(source.with_name('clip.json').read_text())['fps'])
+    if len(frames) < 4 or not np.isfinite(fps) or fps <= 0:
+        raise ValueError('参考帧范围或 fps 无效')
     pos, rot, _, bottoms, _, yaw = source_cycle(frames)
     joints = cycle_joint_angles(frames).reshape(-1,4,3)
     go = mujoco.MjModel.from_xml_path(str(GO))
@@ -255,7 +262,7 @@ def retarget(dest):
     vel[-1]=vel[0]
     vel[-1,:3]=rotation(poses[-1,3:7]).apply(rotation(poses[0,3:7]).inv().apply(vel[0,:3]))
     meta=dict(format='middle_motion_v1',purpose='virtual_leg_kinematic_preview',source_frames=[start,stop],
-              source=str(SOURCE.relative_to(ROOT)),source_sha256=hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
+              source=str(source.relative_to(ROOT)),source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
               model_sha256=hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),cycle_delta_yaw_rad=float(yaw),
               joint_cycle_gap_rad=float(abs(poses[-1,7:]-poses[0,7:]).max()),root_translation_scale=float(scale),
               fps=fps,duration_seconds=(n-1)/fps,continuous_dynamics_passed=False,legs=stats)
@@ -305,8 +312,11 @@ def retarget(dest):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--hip-layout', action='store_true', help='用四个活动髋俯仰轴心映射，并保留屈膝侧')
+    parser.add_argument('--source', type=Path, help='Go2 参考 motion.npy')
     parser.add_argument('--output',type=Path)
     args=parser.parse_args()
+    if args.source and not args.output:
+        parser.error('指定源轨迹时请用 --output 指定新参考目录')
     if args.output is None:
         args.output = BASE / ('go2_jump_forward_b_hip_layout' if args.hip_layout else 'go2_jump_forward_b_virtual_leg')
     if args.output.exists():
@@ -317,9 +327,15 @@ def main():
         dest.mkdir()
         if args.hip_layout:
             from .hip_layout import retarget_with_hips
-            retarget_with_hips(dest)
+            if args.source:
+                seed = Path(tmp)/'seed'
+                seed.mkdir()
+                retarget(seed, args.source.resolve())
+                retarget_with_hips(dest, seed/'motion.npz')
+            else:
+                retarget_with_hips(dest)
         else:
-            retarget(dest)
+            retarget(dest, args.source.resolve() if args.source else SOURCE)
         dest.rename(args.output)
 
 

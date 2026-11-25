@@ -52,8 +52,7 @@ def interval(leg, direction, left, side, measured=None):
     return grid[p], radius[p]
 
 
-def retarget_with_hips(dest):
-    baseline = BASE/'go2_jump_forward_b_virtual_leg/motion.npz'
+def retarget_with_hips(dest, baseline=BASE/'go2_jump_forward_b_virtual_leg/motion.npz'):
     motion = Motion(baseline)
     with np.load(baseline) as data:
         source = data['go2_qpos'][:, 7:].reshape(-1, 4, 3)
@@ -148,7 +147,8 @@ def retarget_with_hips(dest):
     def close(seq):
         return np.asarray([*seq,seq[0]])
     np.savez_compressed(dest/'motion.npz',qpos=poses,qvel=vel,times=motion.times,fps=motion.fps,
-                        joint_names=JOINTS,target_feet=soles,source_foot_bottom_z=source_bottom,
+                        joint_names=JOINTS,target_feet=soles,stance=abs(np.asarray(soles)[:,:,2]) <= .0001,
+                        source_foot_bottom_z=source_bottom,
                         source_pitch_hips_body=close(source_hips),target_pitch_hips_body=close(target_hips),
                         layout_foot_targets_body=close(targets))
     (dest/'clip.json').write_text(json.dumps(meta,indent=2)+'\n')
