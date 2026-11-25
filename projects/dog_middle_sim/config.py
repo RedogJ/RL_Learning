@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import math
 from .tasks.standing.reward_cfg import RewardCfg
 
-SIDEFLIP_TASKS = ("sideflip", "sideflip_dynamics")
+SIDEFLIP_TASKS = ("sideflip", "sideflip_dynamics", "sideflip_virtual_hips")
 JUMP_TASKS = ("jump_forward_b", "jump_forward_b_third_joint")
 TASK_NAMES = ("standing", "canter", *SIDEFLIP_TASKS, *JUMP_TASKS)
 

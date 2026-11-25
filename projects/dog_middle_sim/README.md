@@ -69,6 +69,14 @@ bash run.sh middle reference --motion "$motion" --speed 0.5
 bash run.sh middle check-dynamics --motion "$motion" --include-seam
 ```
 
+任务 `sideflip_virtual_hips` 跟踪上述 2.40 秒参考，使用 `tasks/sideflip/reward_cfg.py` 的侧翻奖励，每回合从 120 个控制相位中随机采样起点。训练结果保存到 `logs/sideflip_virtual_hips/`。从仓库根目录运行：
+
+```bash
+bash run.sh middle train --task sideflip_virtual_hips --num-envs 64 --cycles 500 --run-name sideflip_hips_v1
+bash run.sh middle play --task sideflip_virtual_hips --checkpoint latest --show-reference --speed 0.5
+bash run.sh middle train --task sideflip_virtual_hips --resume latest --cycles 500 --run-name sideflip_hips_v2
+```
+
 重新生成时给两步选择新的输出目录：
 
 ```bash

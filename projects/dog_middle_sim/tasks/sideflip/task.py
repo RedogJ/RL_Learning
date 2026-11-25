@@ -9,3 +9,7 @@ class SideflipTask(MotionTrackingTask):
 
 class DynamicsSideflipTask(SideflipTask):
     motion_path = Path(__file__).resolve().parents[2] / 'data/go2_sideflip_left_dynamics/motion.npz'
+
+
+class VirtualHipsSideflipTask(SideflipTask):
+    motion_path = Path(__file__).resolve().parents[2] / 'data/go2_sideflip_left_virtual_hips_dynamics/motion.npz'
