@@ -6,7 +6,7 @@ import math
 from .tasks.standing.reward_cfg import RewardCfg
 
 SIDEFLIP_TASKS = ("sideflip", "sideflip_dynamics", "sideflip_virtual_hips")
-JUMP_TASKS = ("jump", "jump_forward_b", "jump_forward_b_third_joint")
+JUMP_TASKS = ("jump", "jump_dynamics_v3", "jump_forward_b", "jump_forward_b_third_joint")
 TASK_NAMES = ("standing", "canter", "pace", *SIDEFLIP_TASKS, *JUMP_TASKS)
 
 
@@ -91,7 +91,7 @@ def reward_config(task):
     if task == 'pace':
         from .tasks.pace.reward_cfg import RewardCfg as PaceRewardCfg
         return PaceRewardCfg
-    if task == 'jump':
+    if task in ('jump', 'jump_dynamics_v3'):
         from .tasks.jump.reward_cfg import RewardCfg as SimpleJumpRewardCfg
         return SimpleJumpRewardCfg
     if task in JUMP_TASKS:

@@ -15,6 +15,7 @@ case "$mode" in
     optimize-sideflip) module=dog_middle_sim.optimize_sideflip ;;
     check-dynamics) module=dog_middle_sim.check_dynamics ;;
     diagnose-torque) module=dog_middle_sim.diagnose_torque ;;
+    single-jump-dynamics) module=dog_middle_sim.single_jump_dynamics ;;
     third-jump) module=dog_middle_sim.third_jump ;;
     landing-support) module=dog_middle_sim.landing_support ;;
     virtual-leg-com) module=dog_middle_sim.virtual_leg_com ;;
@@ -22,7 +23,7 @@ case "$mode" in
     retarget) module=dog_middle_sim.retarget ;;
     build) module=dog_middle_sim.build_model ;;
     check-model) module=dog_middle_sim.check_model ;;
-    *) printf '用法：bash run_gpu.sh [train|play|evaluate|check|pd|reference|third-jump|landing-support|virtual-leg-com|virtual-leg|retarget|optimize-reference|optimize-sideflip|check-dynamics|diagnose-torque|build|check-model] [参数]\n' >&2; exit 2 ;;
+    *) printf '用法：bash run_gpu.sh [train|play|evaluate|check|pd|reference|single-jump-dynamics|third-jump|landing-support|virtual-leg-com|virtual-leg|retarget|optimize-reference|optimize-sideflip|check-dynamics|diagnose-torque|build|check-model] [参数]\n' >&2; exit 2 ;;
 esac
 mkdir -p "$project/logs" "$project/.cache/warp"
 args=("$@")
@@ -42,7 +43,7 @@ for ((i=0; i<${#args[@]}; i++)); do
             j=$i; value="${args[i]#*=}"; prefix="${args[i]%%=*}=" ;;
         *) continue ;;
     esac
-    if [[ ( "$mode" == third-jump || "$mode" == landing-support || "$mode" == virtual-leg-com || "$mode" == virtual-leg || "$mode" == retarget || "$mode" == optimize-reference || "$mode" == optimize-sideflip ) && "${args[i]%%=*}" == --output ]]; then
+    if [[ ( "$mode" == single-jump-dynamics || "$mode" == third-jump || "$mode" == landing-support || "$mode" == virtual-leg-com || "$mode" == virtual-leg || "$mode" == retarget || "$mode" == optimize-reference || "$mode" == optimize-sideflip ) && "${args[i]%%=*}" == --output ]]; then
         absolute="$(realpath -m -- "$value")"
         case "$absolute" in
             "$project/data"/*) args[j]="${prefix}/workspace/projects/dog_middle_sim/data/${absolute#"$project/data"/}" ;;
@@ -69,7 +70,7 @@ if [[ "$model_write" == true ]]; then
     mkdir -p "$repo_dir/assets/dog_middle/simulation"
     extra+=(-v "$repo_dir/assets/dog_middle/simulation:/workspace/assets/dog_middle/simulation")
 fi
-if [[ "$mode" == third-jump || "$mode" == landing-support || "$mode" == virtual-leg-com || "$mode" == virtual-leg || "$mode" == retarget || "$mode" == optimize-reference || "$mode" == optimize-sideflip ]]; then
+if [[ "$mode" == single-jump-dynamics || "$mode" == third-jump || "$mode" == landing-support || "$mode" == virtual-leg-com || "$mode" == virtual-leg || "$mode" == retarget || "$mode" == optimize-reference || "$mode" == optimize-sideflip ]]; then
     mkdir -p "$project/data"
     extra+=(-v "$project/data:/workspace/projects/dog_middle_sim/data")
     extra+=(-e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1)

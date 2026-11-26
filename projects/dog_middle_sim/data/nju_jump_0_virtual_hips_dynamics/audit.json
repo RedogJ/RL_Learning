@@ -1,0 +1,76 @@
+{
+  "original_30hz": {
+    "base": 30
+  },
+  "exported_at_original_knots": {
+    "ok": 25,
+    "base": 5
+  },
+  "exported_dense": {
+    "ok": 411,
+    "motor": 5,
+    "base": 64
+  },
+  "fps": 480.0,
+  "dense_audit": {
+    "total": 480,
+    "passed": 388,
+    "min_mesh_mm": -0.2074162368784771,
+    "min_sole_mm": -1.0362071830924378,
+    "maximum_joint_speed_ratio": 0.9485500593159936,
+    "minimum_joint_margin_deg": -0.01970378590174921
+  },
+  "phases": {
+    "flight": {
+      "total": 113,
+      "passed": 89
+    },
+    "support_and_transitions": {
+      "total": 367,
+      "passed": 299
+    }
+  },
+  "parent_reference": "nju_jump_0_virtual_hips",
+  "shape": {
+    "original": {
+      "period_s": 1.0,
+      "horizontal_distance_m": 1.2445382608774367,
+      "apex_sole_clearance_m": 0.1796033586999979
+    },
+    "optimized": {
+      "period_s": 1.0,
+      "horizontal_distance_m": 1.2308521711320783,
+      "apex_sole_clearance_m": 0.26233512488463606
+    }
+  },
+  "common_30hz": {
+    "original": {
+      "counts_by_contact_mm": {
+        "0.1": {
+          "base": 30
+        },
+        "3.0": {
+          "base": 30
+        }
+      },
+      "air_peak_force_N": 74.84683207008277,
+      "air_peak_moment_component_Nm": 13.263494934648293
+    },
+    "optimized": {
+      "counts_by_contact_mm": {
+        "0.1": {
+          "ok": 21,
+          "motor": 1,
+          "base": 8
+        },
+        "3.0": {
+          "ok": 22,
+          "motor": 1,
+          "base": 7
+        }
+      },
+      "air_peak_force_N": 32.842662784514836,
+      "air_peak_moment_component_Nm": 9.283522244622397
+    }
+  }
+}

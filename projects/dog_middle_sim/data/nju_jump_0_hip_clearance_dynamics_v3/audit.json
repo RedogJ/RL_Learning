@@ -1,0 +1,84 @@
+{
+  "shape": {
+    "original": {
+      "period_s": 1.0,
+      "horizontal_distance_m": 1.2445382608774365,
+      "apex_sole_clearance_m": 0.17960335869999797
+    },
+    "optimized": {
+      "period_s": 1.0,
+      "horizontal_distance_m": 1.2355205557208124,
+      "apex_sole_clearance_m": 0.26114981382014507
+    }
+  },
+  "common_30hz": {
+    "original": {
+      "counts_by_contact_mm": {
+        "0.1": {
+          "base": 30
+        },
+        "3.0": {
+          "base": 30
+        }
+      },
+      "air_peak_force_N": 93.51911619026819,
+      "air_peak_moment_component_Nm": 13.658746347858159
+    },
+    "optimized": {
+      "counts_by_contact_mm": {
+        "0.1": {
+          "ok": 18,
+          "base": 11,
+          "motor": 1
+        },
+        "3.0": {
+          "ok": 23,
+          "motor": 1,
+          "base": 6
+        }
+      },
+      "air_peak_force_N": 21.277677204845457,
+      "air_peak_moment_component_Nm": 8.808073034837026
+    }
+  },
+  "original_30hz": {
+    "base": 30
+  },
+  "exported_at_original_knots": {
+    "ok": 21,
+    "base": 9
+  },
+  "exported_dense": {
+    "ok": 392,
+    "base": 88
+  },
+  "fps": 480.0,
+  "dense_audit": {
+    "total": 480,
+    "passed": 368,
+    "min_mesh_mm": -0.214269736533379,
+    "min_sole_mm": -1.203546079041811,
+    "maximum_joint_speed_ratio": 0.7543323120112364,
+    "minimum_joint_margin_deg": -0.05484976963928312
+  },
+  "phases": {
+    "flight": {
+      "total": 113,
+      "passed": 89
+    },
+    "support_and_transitions": {
+      "total": 367,
+      "passed": 279
+    }
+  },
+  "parent_reference": "nju_jump_0_hip_clearance",
+  "cross_leg_diagnostic": {
+    "parent_clearance_mm": 3.0,
+    "hz": 1920.0,
+    "samples": 1920,
+    "minimum_mm": -3.3666056328380267,
+    "below_parent_clearance": 120,
+    "colliding": 73,
+    "worst_time_s": 0.8666666666666667
+  }
+}

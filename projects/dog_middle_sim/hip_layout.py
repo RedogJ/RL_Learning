@@ -52,7 +52,7 @@ def interval(leg, direction, left, side, measured=None):
     return grid[p], radius[p]
 
 
-def retarget_with_hips(dest, baseline=BASE/'go2_jump_forward_b_virtual_leg/motion.npz'):
+def retarget_with_hips(dest, baseline=BASE/'go2_jump_forward_b_virtual_leg/motion.npz', *, clearance=0.):
     motion = Motion(baseline)
     with np.load(baseline) as data:
         source = data['go2_qpos'][:, 7:].reshape(-1, 4, 3)
@@ -115,6 +115,17 @@ def retarget_with_hips(dest, baseline=BASE/'go2_jump_forward_b_virtual_leg/motio
         targets.append(feet_target)
         lateral_errors.append(errors)
     poses[-1,7:] = poses[0,7:]
+    hip_report = None
+    if clearance:
+        from .hip_clearance import fit_hip_offsets
+        offsets, hip_report = fit_hip_offsets(poses, motion.fps, clearance)
+        poses[:, [leg.qids[0] for leg in dst]] += offsets
+        # Keep the original desired targets for measuring the cost of the hip correction.
+        for t, pose in enumerate(poses[:-1]):
+            for i, leg in enumerate(dst):
+                foot = leg.hip + leg.vector(pose[leg.qids])
+                target_hips[t][i] = leg.data.xanchor[leg.jids[1]].copy()
+                lateral_errors[t][i] = np.linalg.norm(foot-targets[t][i])
     md = mujoco.MjData(middle)
     gids = [l.foot for l in dst]
     soles = []
@@ -144,6 +155,8 @@ def retarget_with_hips(dest, baseline=BASE/'go2_jump_forward_b_virtual_leg/motio
                 airborne_phases=[{k: p[k] for k in ('first_frame','last_frame')} for p in motion.metadata['airborne_phases']],
                 max_speed_ratio=float(speed_ratio), max_foot_layout_residual_mm=1000*np.max(lateral_errors),
                 rms_foot_layout_residual_mm=1000*np.sqrt(np.mean(np.square(lateral_errors))))
+    if hip_report is not None:
+        meta["hip_clearance"] = hip_report
     def close(seq):
         return np.asarray([*seq,seq[0]])
     np.savez_compressed(dest/'motion.npz',qpos=poses,qvel=vel,times=motion.times,fps=motion.fps,

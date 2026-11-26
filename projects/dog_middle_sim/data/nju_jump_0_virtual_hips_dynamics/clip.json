@@ -1,0 +1,33 @@
+{
+  "format": "middle_motion_v1",
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "source": "projects/go2_mujoco_mimic/data/nju_quadrupedal_agility/preview/jump_0/motion.npy",
+  "source_sha256": "69078294cfaca832180ddc12456f10de820a792478f7a4ccb387948c8a114f9d",
+  "source_frames": [
+    0,
+    31
+  ],
+  "fps": 480.0,
+  "duration_seconds": 1.0,
+  "joint_cycle_gap_rad": 0.0,
+  "cycle_delta_yaw_rad": -0.34551417589189276,
+  "continuous_dynamics_passed": false,
+  "purpose": "single_jump_dynamics_preview",
+  "hip_mapping": "moving_four_pitch_pivots",
+  "airborne_phases": [
+    {
+      "first_frame": 256,
+      "last_frame": 368
+    }
+  ],
+  "parent_reference": "nju_jump_0_virtual_hips",
+  "parent_motion_sha256": "b11f131029561cf5b85ab3e4cc2781dd4abec167035467420f0c87ae19f92dea",
+  "original_fps": 30.0,
+  "solver_iterations": 12,
+  "joint_smoothing_frames": 0.7,
+  "flight_interval_seconds": [
+    0.5333333333333333,
+    0.7666666666666666
+  ],
+  "support_refinement_iterations": 6
+}

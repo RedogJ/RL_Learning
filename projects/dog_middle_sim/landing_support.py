@@ -124,7 +124,8 @@ class Landing:
 
 
 class Stance:
-    def __init__(self, problem, start, end, *, seed=None, flight=None, refine=False):
+    def __init__(self, problem, start, end, *, seed=None, flight=None, refine=False,
+                 swing_hip_reference=None, swing_hip_weight=0.0):
         self.p, self.start, self.end = problem,start,end
         # Compact C2 correction: value, velocity and acceleration vanish at both flight boundaries.
         self.refine = refine
@@ -148,11 +149,23 @@ class Stance:
             self.ids.append(np.flatnonzero(heights <= heights.min()+.016))
         self.force = [np.zeros((len(ids),8)) for ids in self.ids]
         self.coef = np.zeros((self.nc,18))
+        self.swing_hip_weight = swing_hip_weight
+        self.hip_targets = {}
+        if not np.isfinite(swing_hip_weight) or swing_hip_weight < 0:
+            raise ValueError('摆动髋参考权重必须为有限非负数')
+        if swing_hip_weight:
+            if swing_hip_reference is None:
+                raise ValueError('启用摆动髋跟踪需要提供运动学参考')
+            for t, support in zip(self.times, self.ids):
+                swing = np.setdiff1d(np.arange(4), support, assume_unique=True)
+                if swing.size:
+                    # Each leg starts with its hip abduction joint, after the six base coordinates.
+                    self.hip_targets[t] = (6 + 3 * swing, swing_hip_reference(t)[swing])
 
     def basis(self,t):
         return np.stack([self.curve(t,nu=i)/self.p.dt**i for i in range(3)])
 
-    def solve(self,iterations):
+    def solve(self,iterations, *, method='highs'):
         p = self.p
         nc = self.coef.size
         for it in range(iterations):
@@ -202,6 +215,14 @@ class Stance:
                     weight[6:18] *= 18.
                     weight[18:22] *= 2.
                 weight *= min(1.,(min(t-self.start,self.end-t)/2.5)**2)
+                if t in self.hip_targets:
+                    # One soft L1 residual per swing hip, in radians relative to the kinematic clip.
+                    dims, targets = self.hip_targets[t]
+                    rows = np.vstack((rows, dpos[dims]))
+                    fr = np.vstack((fr, np.zeros((len(dims), rays.size))))
+                    yy = np.r_[yy, state[0, dims]]
+                    lo, hi = np.r_[lo, targets], np.r_[hi, targets]
+                    weight = np.r_[weight, np.full(len(dims), self.swing_hip_weight)]
                 blocks.append((rows,fr));limits.append((lo-yy,hi-yy));penalties.append(weight)
                 force_sizes.append(rays.size)
             # One L1 slack per bounded row makes incompatible transition samples visible.
@@ -220,7 +241,8 @@ class Stance:
                                 sparse.hstack([reg,-sparse.eye(nc)]),sparse.hstack([-reg,-sparse.eye(nc)])])
             res=linprog(np.r_[np.zeros(nc),np.full(sum(force_sizes),.001),np.concatenate(penalties),
                               np.full(nc,.12)], A_ub=allA,b_ub=np.r_[rhs,np.zeros(2*nc)],
-                        bounds=list(zip(low,high))+[(0,None)]*(sum(force_sizes)+len(lo)+nc),method='highs')
+                        bounds=list(zip(low,high))+[(0,None)]*(sum(force_sizes)+len(lo)+nc),
+                        method=method)
             if not res.success:
                 raise RuntimeError(res.message)
             self.coef += res.x[:nc].reshape(self.coef.shape)

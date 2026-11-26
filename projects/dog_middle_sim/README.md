@@ -44,6 +44,14 @@ bash run.sh middle play --task jump --checkpoint latest --show-reference
 bash run.sh middle train --task jump --resume latest --cycles 500 --run-name jump_v2
 ```
 
+`jump_dynamics_v3` 跟踪同一动作的动力学修正版，使用 `data/nju_jump_0_hip_clearance_dynamics_v3/{motion.npz,clip.json}`。两份文件都需要同步到训练机。这个任务沿用 jump 的奖励、50 Hz 控制和 15 cm 机身高度误差终止条件，单独保存到 `logs/jump_dynamics_v3/`。蓝色叠影显示训练使用的参考。
+
+```bash
+bash run.sh middle train --task jump_dynamics_v3 --num-envs 64 --cycles 500 --run-name jump_v3_01
+bash run.sh middle play --task jump_dynamics_v3 --checkpoint latest --show-reference --speed 0.5
+bash run.sh middle train --task jump_dynamics_v3 --resume latest --cycles 500 --run-name jump_v3_02
+```
+
 ## 左侧空翻训练
 
 `sideflip` 使用 `data/go2_sideflip_left_layout/{motion.npz,clip.json}`。这一版参考跟踪膝关节和六对脚的相对布局，一次侧翻约 2.53 s。部署到服务器时，请同时提交这两个文件。

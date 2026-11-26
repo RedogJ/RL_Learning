@@ -16,3 +16,8 @@ class JumpTask(MotionTrackingTask):
     def __init__(self, cfg, env, fk):
         self.motion_path = self.reference_path(cfg)
         super().__init__(cfg, env, fk)
+
+
+class DynamicsJumpV3Task(JumpTask):
+    """跟踪增加摆动髋软参考后的 NJU jump_0 动力学轨迹。"""
+    motion_path = PROJECT / 'data/nju_jump_0_hip_clearance_dynamics_v3/motion.npz'

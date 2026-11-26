@@ -312,9 +312,12 @@ def retarget(dest, source=SOURCE):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--hip-layout', action='store_true', help='用四个活动髋俯仰轴心映射，并保留屈膝侧')
+    parser.add_argument('--hip-clearance-mm', type=float, default=0., help='髋布局模式下的跨腿间隙，0 沿用原映射')
     parser.add_argument('--source', type=Path, help='Go2 参考 motion.npy')
     parser.add_argument('--output',type=Path)
     args=parser.parse_args()
+    if not np.isfinite(args.hip_clearance_mm) or args.hip_clearance_mm < 0 or (args.hip_clearance_mm and not args.hip_layout):
+        parser.error('--hip-clearance-mm 需要非负有限值，启用时需要 --hip-layout')
     if args.source and not args.output:
         parser.error('指定源轨迹时请用 --output 指定新参考目录')
     if args.output is None:
@@ -331,9 +334,9 @@ def main():
                 seed = Path(tmp)/'seed'
                 seed.mkdir()
                 retarget(seed, args.source.resolve())
-                retarget_with_hips(dest, seed/'motion.npz')
+                retarget_with_hips(dest, seed/'motion.npz', clearance=args.hip_clearance_mm/1000)
             else:
-                retarget_with_hips(dest)
+                retarget_with_hips(dest, clearance=args.hip_clearance_mm/1000)
         else:
             retarget(dest, args.source.resolve() if args.source else SOURCE)
         dest.rename(args.output)

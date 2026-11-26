@@ -1,0 +1,57 @@
+{
+  "format": "middle_motion_v1",
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "source": "projects/go2_mujoco_mimic/data/nju_quadrupedal_agility/preview/jump_0/motion.npy",
+  "source_sha256": "69078294cfaca832180ddc12456f10de820a792478f7a4ccb387948c8a114f9d",
+  "source_frames": [
+    0,
+    31
+  ],
+  "fps": 480.0,
+  "duration_seconds": 1.0,
+  "joint_cycle_gap_rad": 0.0,
+  "cycle_delta_yaw_rad": -0.3455141758918927,
+  "continuous_dynamics_passed": false,
+  "purpose": "single_jump_dynamics_preview",
+  "hip_mapping": "moving_four_pitch_pivots",
+  "airborne_phases": [
+    {
+      "first_frame": 256,
+      "last_frame": 368
+    }
+  ],
+  "parent_reference": "nju_jump_0_hip_clearance",
+  "parent_motion_sha256": "3385577af79c8e0c144a6c66b0c5aa156faf37d4f3800e2ba79472ac38f6bc34",
+  "original_fps": 30.0,
+  "solver_iterations": 12,
+  "joint_smoothing_frames": 0.7,
+  "support_refinement_iterations": 6,
+  "flight_interval_seconds": [
+    0.5333333333333333,
+    0.7666666666666666
+  ],
+  "parent_hip_clearance": {
+    "clearance_mm": 3.0,
+    "audit_hz": 480.0,
+    "samples": 480,
+    "colliding_before": 459,
+    "colliding_after": 0,
+    "min_gap_before_mm": -48.63797604252542,
+    "min_gap_after_mm": 3.514241766860734,
+    "offsets_deg": {
+      "FL": -10.4921875,
+      "FR": 10.4921875,
+      "RL": 10.476562499999998,
+      "RR": -10.476562499999998
+    }
+  },
+  "cross_leg_clearance": {
+    "required_mm": 3.0,
+    "minimum_mm": 6.807782490933334,
+    "hz": 1920.0,
+    "samples": 1920,
+    "below_required": 0,
+    "colliding": 0,
+    "worst_time_s": 0.7979166666666667
+  }
+}
