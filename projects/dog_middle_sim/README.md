@@ -24,6 +24,16 @@ bash run.sh middle train --task canter --resume latest --cycles 500 --run-name c
 
 每 50 个 cycle 和运行末尾保存检查点到 `logs/canter/<运行名>_<时间>/`。`latest` 在所选任务目录内按修改时间查找。检查点同时记录轨迹指纹；续训和回放核对此指纹。回放已下载的模型也可直接用 `--checkpoint 路径/model_500.pt`。
 
+## 同侧步训练
+
+`pace` 跟踪修正落脚后的 NJU `pace_0`。服务器需要本工程的 `data/nju_pace_0_grounded/motion.npz` 和同目录的 `clip.json`。参考周期 8.233 秒，训练在 50 Hz 控制时钟上随机选择起始相位。奖励的初值沿用 canter，可在 [pace 的奖励配置](tasks/pace/reward_cfg.py) 中单独调整。检查点保存在 `logs/pace/`。
+
+```bash
+bash run.sh middle train --task pace --num-envs 64 --cycles 500 --run-name pace_v1
+bash run.sh middle play --task pace --checkpoint latest --show-reference
+bash run.sh middle train --task pace --resume latest --cycles 500 --run-name pace_v2
+```
+
 ## 左侧空翻训练
 
 `sideflip` 使用 `data/go2_sideflip_left_layout/{motion.npz,clip.json}`。这一版参考跟踪膝关节和六对脚的相对布局，一次侧翻约 2.53 s。部署到服务器时，请同时提交这两个文件。

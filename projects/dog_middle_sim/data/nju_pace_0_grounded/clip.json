@@ -1,0 +1,28 @@
+{
+  "format": "middle_motion_v1",
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "source": "projects/go2_mujoco_mimic/data/nju_quadrupedal_agility/preview/pace_0/motion.npy",
+  "source_sha256": "3637201f65f8197ea6178499f4a5a25bf35058cf2d7cedd8e8a21d29c623ba4b",
+  "source_frames": [
+    0,
+    248
+  ],
+  "fps": 30.0,
+  "duration_seconds": 8.233333333333333,
+  "joint_cycle_gap_rad": 0.0,
+  "cycle_delta_yaw_rad": -0.21955160298328397,
+  "hip_mapping": "moving_four_pitch_pivots",
+  "parent_reference": "nju_pace_0_virtual_hips",
+  "purpose": "pace_contact_kinematic_preview",
+  "continuous_dynamics_passed": false,
+  "max_speed_ratio": 0.5325654054613078,
+  "contact_method": "Source foot center XY speed below 0.50 m/s and Z below its per-foot fifth percentile + 0.030 m. Source order converted to FL, FR, RL, RR. Stance soles are constrained to ground height, with soft horizontal stance anchors.",
+  "support_frames_by_leg": {
+    "FL": 131,
+    "FR": 123,
+    "RL": 113,
+    "RR": 121
+  },
+  "posture_adjustment": "Smoothed trunk height and tilt fit plus 8 mm lowering. Per-leg bounded IK minimizes horizontal foot error and change from the hip-layout pose with fixed vertical clearance. Root XY path, clip timing, and cycle heading delta retained.",
+  "source_foot_bottom_z_note": "Inherited from the parent virtual-hips reference for comparison; stance is inferred from the source recording in this version."
+}

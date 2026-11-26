@@ -1,0 +1,98 @@
+{
+  "format": "middle_motion_v1",
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "source": "projects/go2_mujoco_mimic/data/nju_quadrupedal_agility/preview/pace_0/motion.npy",
+  "source_sha256": "3637201f65f8197ea6178499f4a5a25bf35058cf2d7cedd8e8a21d29c623ba4b",
+  "source_frames": [
+    0,
+    248
+  ],
+  "fps": 30.0,
+  "duration_seconds": 8.233333333333333,
+  "joint_cycle_gap_rad": 0.0,
+  "cycle_delta_yaw_rad": -0.21955160298328397,
+  "continuous_dynamics_passed": false,
+  "purpose": "virtual_leg_kinematic_preview",
+  "hip_mapping": "moving_four_pitch_pivots",
+  "airborne_phases": [
+    {
+      "first_frame": 2,
+      "last_frame": 6
+    },
+    {
+      "first_frame": 12,
+      "last_frame": 16
+    },
+    {
+      "first_frame": 22,
+      "last_frame": 27
+    },
+    {
+      "first_frame": 31,
+      "last_frame": 36
+    },
+    {
+      "first_frame": 42,
+      "last_frame": 47
+    },
+    {
+      "first_frame": 51,
+      "last_frame": 55
+    },
+    {
+      "first_frame": 60,
+      "last_frame": 66
+    },
+    {
+      "first_frame": 69,
+      "last_frame": 74
+    },
+    {
+      "first_frame": 79,
+      "last_frame": 85
+    },
+    {
+      "first_frame": 87,
+      "last_frame": 91
+    },
+    {
+      "first_frame": 98,
+      "last_frame": 109
+    },
+    {
+      "first_frame": 117,
+      "last_frame": 129
+    },
+    {
+      "first_frame": 134,
+      "last_frame": 141
+    },
+    {
+      "first_frame": 143,
+      "last_frame": 147
+    },
+    {
+      "first_frame": 154,
+      "last_frame": 166
+    },
+    {
+      "first_frame": 172,
+      "last_frame": 183
+    },
+    {
+      "first_frame": 190,
+      "last_frame": 202
+    },
+    {
+      "first_frame": 209,
+      "last_frame": 223
+    },
+    {
+      "first_frame": 229,
+      "last_frame": 243
+    }
+  ],
+  "max_speed_ratio": 0.3308297005079021,
+  "max_foot_layout_residual_mm": 35.95058121603584,
+  "rms_foot_layout_residual_mm": 17.043078272229103
+}

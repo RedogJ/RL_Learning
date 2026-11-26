@@ -19,6 +19,7 @@ from .replay import Replay
 from .learner import fit_world,imagine,validate_world
 from .tasks.standing.task import StandingTask
 from .tasks.canter.task import CanterTask
+from .tasks.pace.task import PaceTask
 from .tasks.sideflip.task import SideflipTask, DynamicsSideflipTask, VirtualHipsSideflipTask
 from .tasks.jump_forward_b.task import ForwardJumpTask, ThirdJumpTrackingTask
 from .build_model import JOINTS,OUTPUT
@@ -61,6 +62,8 @@ def make_task(cfg,env):
         return SideflipTask(cfg,env,fk)
     if cfg.task == "canter":
         return CanterTask(cfg,env,fk)
+    if cfg.task == "pace":
+        return PaceTask(cfg,env,fk)
     return StandingTask(cfg.env,cfg.reward,fk,env.reference,env.limits,env.context)
 
 
