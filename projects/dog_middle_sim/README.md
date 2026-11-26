@@ -34,6 +34,16 @@ bash run.sh middle play --task pace --checkpoint latest --show-reference
 bash run.sh middle train --task pace --resume latest --cycles 500 --run-name pace_v2
 ```
 
+## 跳跃训练
+
+`jump` 跟踪重定向后的 NJU `jump_0`。服务器需要本工程的 `data/nju_jump_0_virtual_hips/motion.npz` 和同目录的 `clip.json`。参考周期 1.0 秒，训练在 50 Hz 控制时钟上随机选择起始相位。奖励的初值可在 [jump 的奖励配置](tasks/jump/reward_cfg.py) 中单独调整，检查点保存在 `logs/jump/`。
+
+```bash
+bash run.sh middle train --task jump --num-envs 64 --cycles 500 --run-name jump_v1
+bash run.sh middle play --task jump --checkpoint latest --show-reference
+bash run.sh middle train --task jump --resume latest --cycles 500 --run-name jump_v2
+```
+
 ## 左侧空翻训练
 
 `sideflip` 使用 `data/go2_sideflip_left_layout/{motion.npz,clip.json}`。这一版参考跟踪膝关节和六对脚的相对布局，一次侧翻约 2.53 s。部署到服务器时，请同时提交这两个文件。

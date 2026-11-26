@@ -20,6 +20,7 @@ from .learner import fit_world,imagine,validate_world
 from .tasks.standing.task import StandingTask
 from .tasks.canter.task import CanterTask
 from .tasks.pace.task import PaceTask
+from .tasks.jump.task import JumpTask
 from .tasks.sideflip.task import SideflipTask, DynamicsSideflipTask, VirtualHipsSideflipTask
 from .tasks.jump_forward_b.task import ForwardJumpTask, ThirdJumpTrackingTask
 from .build_model import JOINTS,OUTPUT
@@ -50,6 +51,8 @@ def save(run,payload):
 
 def make_task(cfg,env):
     fk=Kinematics(env.model).to(env.device)
+    if cfg.task == "jump":
+        return JumpTask(cfg,env,fk)
     if cfg.task == "jump_forward_b_third_joint":
         return ThirdJumpTrackingTask(cfg,env,fk)
     if cfg.task == "jump_forward_b":

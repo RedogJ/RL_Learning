@@ -1,0 +1,5 @@
+{
+  "fps": 30.0,
+  "source": "mocap_all_lb/jump_0.json",
+  "mode": "kinematic_preview"
+}
