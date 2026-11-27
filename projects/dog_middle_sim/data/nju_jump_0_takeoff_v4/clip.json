@@ -1,0 +1,27 @@
+{
+  "format": "middle_motion_v1",
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "source": "projects/go2_mujoco_mimic/data/nju_quadrupedal_agility/preview/jump_0/motion.npy",
+  "cycle_delta_yaw_rad": -0.3455141758918927,
+  "duration_seconds": 1.0,
+  "joint_cycle_gap_rad": 0.0,
+  "fps": 480.0,
+  "purpose": "takeoff_refinement",
+  "parent_reference": "nju_jump_0_hip_clearance_dynamics_v3",
+  "parent_motion_sha256": "91ce8e239c324a77a5465a6c9530e7f982b561603d9d7076bafa90da8b467383",
+  "fit_interval_seconds": [
+    0.3,
+    0.6145833333333334
+  ],
+  "flight_interval_seconds": [
+    0.50625,
+    0.8020833333333334
+  ],
+  "airborne_phases": [
+    {
+      "first_frame": 243,
+      "last_frame": 385
+    }
+  ],
+  "continuous_dynamics_passed": false
+}

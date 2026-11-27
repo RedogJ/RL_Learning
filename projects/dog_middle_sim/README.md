@@ -52,6 +52,14 @@ bash run.sh middle play --task jump_dynamics_v3 --checkpoint latest --show-refer
 bash run.sh middle train --task jump_dynamics_v3 --resume latest --cycles 500 --run-name jump_v3_02
 ```
 
+`jump_takeoff_v4` 跟踪 `data/nju_jump_0_takeoff_v4/` 中修正蹬地时序的参考。首次从 v3 迁移时保留 Actor、世界模型、它们的优化器和累计轮数，按 v4 的目标重新训练 Critic 并采集 replay。训练机需要 v3、v4 各自的 `motion.npz` 和 `clip.json`，以及单独传输的 v3 检查点。把第一条命令中的路径替换成训练机上的实际路径。
+
+```bash
+bash run.sh middle train --task jump_takeoff_v4 --resume 'projects/dog_middle_sim/logs/jump_dynamics/latest(4).pt' --num-envs 64 --cycles 500 --run-name jump_v4_01
+bash run.sh middle play --task jump_takeoff_v4 --checkpoint latest --show-reference --speed 0.5
+bash run.sh middle train --task jump_takeoff_v4 --resume latest --cycles 500 --run-name jump_v4_02
+```
+
 ## 左侧空翻训练
 
 `sideflip` 使用 `data/go2_sideflip_left_layout/{motion.npz,clip.json}`。这一版参考跟踪膝关节和六对脚的相对布局，一次侧翻约 2.53 s。部署到服务器时，请同时提交这两个文件。

@@ -20,7 +20,7 @@ from .learner import fit_world,imagine,validate_world
 from .tasks.standing.task import StandingTask
 from .tasks.canter.task import CanterTask
 from .tasks.pace.task import PaceTask
-from .tasks.jump.task import DynamicsJumpV3Task, JumpTask
+from .tasks.jump.task import DynamicsJumpV3Task, JumpTask, TakeoffJumpV4Task
 from .tasks.sideflip.task import SideflipTask, DynamicsSideflipTask, VirtualHipsSideflipTask
 from .tasks.jump_forward_b.task import ForwardJumpTask, ThirdJumpTrackingTask
 from .build_model import JOINTS,OUTPUT
@@ -55,6 +55,8 @@ def make_task(cfg,env):
         return JumpTask(cfg,env,fk)
     if cfg.task == "jump_dynamics_v3":
         return DynamicsJumpV3Task(cfg,env,fk)
+    if cfg.task == "jump_takeoff_v4":
+        return TakeoffJumpV4Task(cfg,env,fk)
     if cfg.task == "jump_forward_b_third_joint":
         return ThirdJumpTrackingTask(cfg,env,fk)
     if cfg.task == "jump_forward_b":
@@ -102,6 +104,7 @@ def main():
     if args.allow_unverified_motion and args.motion is None:
         parser.error('--allow-unverified-motion 必须与 --motion 一起使用')
     checkpoint=None
+    transfer_takeoff = False
     if args.resume:
         cp=resolve_checkpoint(args.resume,args.task or 'standing')
         checkpoint=torch.load(cp,map_location=args.device,weights_only=False)
@@ -110,7 +113,18 @@ def main():
         if checkpoint.get('model_sha256',digest)!=digest:raise ValueError('MJCF 已变化，不能静默续训旧世界模型')
         cfg=from_dict(checkpoint['config'])
         if args.task and args.task != cfg.task:
-            raise ValueError(f'任务与检查点不符：{args.task} / {cfg.task}')
+            if (cfg.task, args.task) != ('jump_dynamics_v3', 'jump_takeoff_v4'):
+                raise ValueError(f'任务与检查点不符：{args.task} / {cfg.task}')
+            parent = DynamicsJumpV3Task.reference_path(cfg)
+            motion = parent.read_bytes()
+            parent_id = hashlib.sha256(motion + parent.with_name('clip.json').read_bytes()).hexdigest()
+            child = json.loads(TakeoffJumpV4Task.motion_path.with_name('clip.json').read_text())
+            if (checkpoint.get('motion_id') != parent_id
+                    or child.get('parent_motion_sha256') != hashlib.sha256(motion).hexdigest()):
+                raise ValueError('v3 检查点或 v4 轨迹的来源与父参考不匹配')
+            transfer_takeoff = True
+            cfg.task = args.task
+            cfg.motion_path = None
         cfg.reward=reward_config(cfg.task)()  # 续训使用当前奖励，旧配置仍保存在上一段历史中。
     else:
         cfg = Config.for_task(args.task or 'standing')
@@ -149,7 +163,7 @@ def main():
     print(f'初始化真实仿真：{args.backend}，envs={cfg.env.num_envs}；首次 Warp 内核编译可能较慢。',flush=True)
     env=Environment(cfg.env,args.backend,args.device)
     task,actor,wm,critic=make_modules(cfg,env)
-    if checkpoint and checkpoint.get('motion_id') != task.motion_id:
+    if checkpoint and not transfer_takeoff and checkpoint.get('motion_id') != task.motion_id:
         raise ValueError('参考轨迹或元数据与检查点不匹配')
     if task.motion_id is not None:
         task.reset(env, torch.ones_like(env.steps, dtype=torch.bool))
@@ -165,7 +179,7 @@ def main():
             raise ValueError('模型站姿已改变，不能静默恢复旧参考')
         actor.load_state_dict(checkpoint['actor']);wm.load_state_dict(checkpoint['world_model'])
         reward_changed=checkpoint['config']['reward']!=asdict(cfg.reward)
-        if not reward_changed:
+        if not reward_changed and not transfer_takeoff:
             critic.load_state_dict(checkpoint['critic']);critic_opt.load_state_dict(checkpoint['critic_optimizer'])
         actor_opt.load_state_dict(checkpoint['actor_optimizer']);wm_opt.load_state_dict(checkpoint['wm_optimizer'])
         start_cycle=checkpoint['cycle'];history=checkpoint.get('history',[])
@@ -174,15 +188,20 @@ def main():
         if env.device.type=='cuda' and checkpoint.get('cuda_rng') is not None:
             torch.cuda.set_rng_state_all([x.cpu() for x in checkpoint['cuda_rng']])
         print(f'从 cycle {start_cycle} 续训；使用当前 reward_cfg；奖励变化={reward_changed}；Replay 重新采集',flush=True)
+        if transfer_takeoff:
+            print('v3 → v4 起跳参考：继承 Actor 和世界模型，重新初始化 Critic。', flush=True)
     for optimizer,lr in [(actor_opt,tc.actor_lr),(wm_opt,tc.wm_lr),(critic_opt,tc.critic_lr)]:
         for group in optimizer.param_groups:group['lr']=lr
-    if reward_changed:cfg.train.critic_warmup=max(cfg.train.critic_warmup,5)
+    if reward_changed or transfer_takeoff:cfg.train.critic_warmup=max(cfg.train.critic_warmup,5)
     stamp=datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d_%H-%M-%S_%f')
     run=PROJECT/'logs'/cfg.task/f'{args.run_name or cfg.task}_{stamp}'
     run.mkdir(parents=True)
     config=asdict(cfg)
     history=history+[{'start_cycle':start_cycle+1,'end_cycle':None,'config':config,
                      'motion_id':task.motion_id, 'source_checkpoint':str(cp) if checkpoint else None}]
+    if transfer_takeoff:
+        history[-1].update(source_task='jump_dynamics_v3', source_motion_id=checkpoint['motion_id'],
+                           critic_reinitialized=True)
     if args.allow_unverified_motion:
         history[-1]['allow_unverified_motion'] = True
     (run/'run.json').write_text(json.dumps({'config':config,'history':history},ensure_ascii=False,indent=2)+'\n')

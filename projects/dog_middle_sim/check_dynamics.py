@@ -176,14 +176,65 @@ def inspect(path, *, include_seam=False):
     return rows, base_tol, segments
 
 
+def replay_takeoff(motion, path):
+    """Replay a local open-loop torque sequence with native MuJoCo contacts."""
+    import hashlib
+
+    model = mujoco.MjModel.from_xml_path(str(OUTPUT))
+    model.opt.timestep = 1 / motion.fps
+    data = mujoco.MjData(model)
+    with np.load(path, allow_pickle=False) as trace:
+        first = int(trace['first_frame'])
+        torque = trace['torque_nm']
+        if str(trace['motion_sha256']) != hashlib.sha256(motion.path.read_bytes()).hexdigest():
+            raise ValueError('力矩序列与参考轨迹不匹配')
+    if not (torque.ndim == 2 and torque.shape[1] == model.nu and len(torque)
+            and 0 <= first < first + len(torque) < len(motion.times)):
+        raise ValueError('力矩序列形状或时间范围无效')
+    if (not np.isfinite(torque).all() or (torque < model.actuator_ctrlrange[:, 0]).any()
+            or (torque > model.actuator_ctrlrange[:, 1]).any()):
+        raise ValueError('力矩无效或超出电机限幅')
+    body = model.body('BODY').id
+    feet = [model.geom(f'{leg}_foot_sphere').id for leg in LEGS]
+    ground = model.geom('ground').id
+    data.qpos[:] = motion.qpos[first]
+    data.qvel[:] = motion.qvel[first]
+    airborne, gaps, speeds = [], [], []
+    touched = set()
+    for control in torque:
+        data.ctrl[:] = control
+        mujoco.mj_forward(model, data)
+        mujoco.mj_subtreeVel(model, data)
+        contacts = {c.geom2 if c.geom1 == ground else c.geom1 for c in data.contact
+                    if ground in (c.geom1, c.geom2)}
+        touched.update(contacts)
+        airborne.append(not contacts)
+        gaps.append(float(np.min(data.geom_xpos[feet, 2] - model.geom_size[feet, 0])))
+        speeds.append(float(data.subtree_linvel[body, 2]))
+        mujoco.mj_step(model, data)
+    indices = np.flatnonzero(airborne)
+    longest = max(np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1), key=len)
+    result = dict(start_s=float(motion.times[first]), end_s=float(motion.times[first + len(torque)]),
+                  ground_contacts=sorted(model.geom(i).name for i in touched))
+    if len(longest):
+        i = longest[0]
+        result.update(first_airborne_s=float(motion.times[first+i]), airborne_duration_s=len(longest)/motion.fps,
+                      takeoff_com_vz_m_s=speeds[i], lowest_foot_peak_m=max(gaps[k] for k in longest))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--motion', type=Path, default=DEFAULT)
     parser.add_argument('--frames', action='store_true', help='打印所有内部帧及接触切换标记')
     parser.add_argument('--include-seam', action='store_true', help='额外检查相邻周期的接缝')
+    parser.add_argument('--takeoff-torques', type=Path, help='在原生物理中重放局部试跳力矩')
     parser.add_argument('--motor-vmc', action='store_true', help='对连续参考独立求解逐足力分配及瞬时竖直力容量')
     args = parser.parse_args()
     motion = Motion(args.motion)
+    if args.takeoff_torques:
+        print(json.dumps(replay_takeoff(motion, args.takeoff_torques), indent=2))
+        return
     if args.motor_vmc:
         if motion.com_spline is None:
             parser.error('电机 VMC 审计需要连续样条参考')

@@ -153,11 +153,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--motion', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--iterations', type=int, default=12)
+    parser.add_argument('--iterations', type=int, help='默认 12；仅修正起跳时默认 100')
+    parser.add_argument('--refine-takeoff', action='store_true', help='以已导出的单跳为输入，局部优化并独立复核实际离地段')
+    parser.add_argument('--takeoff-shift-ms', type=float, default=8.0, help='最后支撑脚释放时刻相对原几何离地的调整量（毫秒）')
     parser.add_argument('--smoothing', type=float, default=0.7, help='周期关节序列的高斯平滑尺度（原始帧）')
     parser.add_argument('--swing-hip-weight', type=float, default=DEFAULT_SWING_HIP_WEIGHT,
                         help='非支撑腿髋侧摆角对原运动学参考的软跟踪权重（每弧度），0 关闭')
     args = parser.parse_args()
+    if args.iterations is None:
+        args.iterations = 100 if args.refine_takeoff else 12
+    if not np.isfinite(args.takeoff_shift_ms):
+        parser.error('--takeoff-shift-ms 必须是有限数')
     if not np.isfinite(args.swing_hip_weight) or args.swing_hip_weight < 0:
         parser.error('--swing-hip-weight 需要为有限非负数')
     if args.output.exists() or args.iterations < 1 or not np.isfinite(args.smoothing) or args.smoothing < 0:
@@ -165,6 +171,13 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.output.parent) as work:
         tmp = Path(work)
+        if args.refine_takeoff:
+            from .takeoff_refinement import refine_takeoff
+            result = tmp/'result'
+            result.mkdir()
+            refine_takeoff(args.motion,result,args.iterations,args.takeoff_shift_ms/1000)
+            result.rename(args.output)
+            return
         subprocess.run([sys.executable, '-m', 'dog_middle_sim.virtual_leg_com', '--motion',
                         str(args.motion), '--output', str(tmp/'com')], check=True)
         result = tmp/'result'

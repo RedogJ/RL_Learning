@@ -21,3 +21,8 @@ class JumpTask(MotionTrackingTask):
 class DynamicsJumpV3Task(JumpTask):
     """跟踪增加摆动髋软参考后的 NJU jump_0 动力学轨迹。"""
     motion_path = PROJECT / 'data/nju_jump_0_hip_clearance_dynamics_v3/motion.npz'
+
+
+class TakeoffJumpV4Task(JumpTask):
+    """跟踪按实际离地时刻修正的 NJU jump_0 起跳轨迹。"""
+    motion_path = PROJECT / 'data/nju_jump_0_takeoff_v4/motion.npz'

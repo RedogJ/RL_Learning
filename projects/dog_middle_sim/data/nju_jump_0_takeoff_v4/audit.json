@@ -1,0 +1,115 @@
+{
+  "parent": {
+    "full_cycle": {
+      "ok": 392,
+      "base": 88
+    },
+    "takeoff_s": 0.49583333333333335,
+    "landing_s": 0.8041666666666667,
+    "window_s": [
+      0.4458333333333333,
+      0.53125
+    ],
+    "window_samples": 42,
+    "failed_frames": [
+      214,
+      215,
+      216,
+      217,
+      218,
+      219,
+      220,
+      221,
+      222,
+      223,
+      224,
+      225,
+      226,
+      227,
+      228,
+      229,
+      230,
+      231,
+      232,
+      235,
+      236,
+      237,
+      238,
+      239,
+      240,
+      241,
+      242,
+      243,
+      244,
+      245,
+      246,
+      247,
+      248,
+      249,
+      250,
+      251,
+      252,
+      253,
+      254,
+      255
+    ],
+    "nonfoot_ground_samples": 0,
+    "takeoff_com_vz_m_s": 0.2883167992828472,
+    "push_start_com_vz_m_s": 0.15521671404285178,
+    "support_impulse_Ns": null,
+    "required_impulse_Ns": 1.7746660665793887,
+    "max_required_motor_ratio": 0.9845303482179715,
+    "max_early_air_com_acceleration_error_m_s2": 74.30972913818272,
+    "max_joint_speed_ratio": 0.7543323120112364,
+    "reference_window_s": [
+      0.4703333333333333,
+      0.5333333333333333
+    ],
+    "reference_window_counts": {
+      "base": 31
+    },
+    "min_foot_apex_m": 0.26114981382014507
+  },
+  "optimized": {
+    "full_cycle": {
+      "ok": 432,
+      "base": 48
+    },
+    "takeoff_s": 0.50625,
+    "landing_s": 0.8041666666666667,
+    "window_s": [
+      0.45625,
+      0.5416666666666666
+    ],
+    "window_samples": 42,
+    "failed_frames": [],
+    "nonfoot_ground_samples": 0,
+    "takeoff_com_vz_m_s": 1.304692507679936,
+    "push_start_com_vz_m_s": 0.25085318470648743,
+    "support_impulse_Ns": 4.37783711907572,
+    "required_impulse_Ns": 4.394942618890759,
+    "max_required_motor_ratio": 0.9926140491300902,
+    "max_early_air_com_acceleration_error_m_s2": 0.08995442970393519,
+    "max_joint_speed_ratio": 0.9775074984934522,
+    "reference_window_s": [
+      0.4703333333333333,
+      0.5333333333333333
+    ],
+    "reference_window_counts": {
+      "ok": 31
+    },
+    "min_foot_apex_m": 0.26114981382014507
+  },
+  "solver_iterations": 100,
+  "release_shift_s": 0.008,
+  "joint_rms_change_deg": 8.98058136471033,
+  "cross_leg_diagnostic": {
+    "parent_clearance_mm": 3.0,
+    "hz": 1920.0,
+    "samples": 1920,
+    "minimum_mm": -3.3666056328380267,
+    "below_parent_clearance": 120,
+    "colliding": 73,
+    "worst_time_s": 0.8666666666666667
+  }
+}
