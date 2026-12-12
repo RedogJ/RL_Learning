@@ -60,20 +60,26 @@ def imagine(actor,critic,model,task,start,cfg,actor_optimizer,critic_optimizer,u
     tick=start.get('tick',start['step'])[:,0].long()
     n=state.shape[0];survival=state.new_ones(n);objective=state.new_zeros(n)
     model.requires_grad_(False);critic.requires_grad_(False);actor.requires_grad_(update_actor)
-    observations=[];rewards=[];dones=[]
+    observations=[];dones=[]
+    states=[state];actions=[last_action];ticks=[]
     vmax=task.max_step_reward/(1-tc.gamma)
     for t in range(tc.horizon):
         observation=critic_observation(model,task,state,history,step,episode_steps,tick)
         action=task.command(actor(history,task.goal(state,tick)),tick)
         predicted=model(state,action,task.context.expand(n,4))
-        reward=sum(task.reward(state,predicted,action,last_action,tick).values())
+        states.append(predicted);actions.append(action);ticks.append(tick)
         done=1-(1-task.termination(predicted,soft=True,tick=tick+1))*(step+1<episode_steps).float()
-        objective=objective+tc.gamma**t*survival*reward
-        observations.append(observation.detach());rewards.append(reward.detach());dones.append(done.detach())
-        survival=survival*(1-done)
-        state=predicted;step=step+1;tick=tick+1;last_action=action
+        observations.append(observation.detach());dones.append(done)
+        state=predicted;step=step+1;tick=tick+1
         obs=proprio(state,action,task.default)
         history=torch.cat((history[:,1:],obs[:,None,:]),1)
+    # 奖励不参与下一步选动作。展开结束后统一求值，保留每一帧的梯度。
+    states=torch.stack(states);actions=torch.stack(actions)
+    rewards=sum(task.reward(states[:-1],states[1:],actions[1:],actions[:-1],
+                            torch.stack(ticks),poses=task.fk(states)).values())
+    for t in range(tc.horizon):
+        objective=objective+tc.gamma**t*survival*rewards[t]
+        survival=survival*(1-dones[t])
     tail_obs=critic_observation(model,task,state,history,step,episode_steps,tick)
     objective=objective+tc.gamma**tc.horizon*survival*critic(tail_obs).clamp(max=vmax)
     actor_grad=state.new_zeros(())

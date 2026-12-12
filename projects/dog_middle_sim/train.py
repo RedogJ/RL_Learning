@@ -16,6 +16,7 @@ from .environment import Environment
 from .kinematics import Kinematics
 from .models import Actor,Dynamics,Critic
 from .replay import Replay
+from .collection import Collector
 from .learner import fit_world,imagine,validate_world
 from .tasks.standing.task import StandingTask
 from .tasks.canter.task import CanterTask
@@ -114,6 +115,7 @@ def main():
             cfg.task = args.task
             cfg.motion_path = None
         cfg.reward=reward_config(cfg.task)()  # 续训使用当前奖励，旧配置仍保存在上一段历史中。
+        cfg.apply_training_pd()
     else:
         cfg = Config.for_task(args.task or 'standing')
     if args.motion is not None:
@@ -197,9 +199,10 @@ def main():
     # 至少四个环境时，最后约 20% 仅用于 WM 验证；不进入监督 batch 或想象起点。
     heldout=max(1,cfg.env.num_envs//5) if cfg.env.num_envs>=4 else 0
     training_envs=cfg.env.num_envs-heldout
-    episode_steps=round(cfg.env.episode_seconds*cfg.env.control_hz)
-    episode_return=torch.zeros(cfg.env.num_envs,device=env.device)
+    collector=Collector(env,task,actor,cfg)
     print(f'Middle SuperMimic | task={cfg.task} | {args.backend} {env.device} | envs={cfg.env.num_envs}\n'
+          f'PD kp={cfg.env.kp:g} kd={cfg.env.kd:g} residual_scale={cfg.env.residual_scale:g} '
+          f'clip_pd_target={cfg.env.clip_pd_target}\n'
           f'collect={tc.collect_steps}, WM={tc.wm_batch}×{tc.wm_window}×{tc.wm_updates}, '
           f'imagination={tc.actor_batch}×{tc.horizon}×{tc.actor_rounds}\n日志：{run}',flush=True)
     if task.motion_id is not None:
@@ -207,40 +210,12 @@ def main():
     try:
         for local_cycle in range(1,tc.cycles+1):
             cycle=start_cycle+local_cycle;begin=time.monotonic()
-            complete_count=torch.zeros((),device=env.device);complete_return=complete_count.clone()
-            complete_time=complete_count.clone();fallen=complete_count.clone();reward_sum=complete_count.clone()
-            term_sums={}
-            fresh_states=[];fresh_actions=[];fresh_obs=[];fresh_goals=[]
-            for _ in range(tc.collect_steps):
-                with torch.no_grad():
-                    state=env.state();old_history=env.history.clone();last_action=env.last_action.clone()
-                    old_step=env.steps.clone()
-                    tick=task.clock(old_step)
-                    goals=task.goal(state,tick)
-                    action=(actor(old_history,goals)+tc.exploration*torch.randn_like(last_action)).clamp(-1,1)
-                    action=task.command(action,tick)
-                    next_state=env.step(action)
-                    terms=task.reward(state,next_state,action,last_action,tick)
-                    reward=sum(terms.values())
-                    failed=task.termination(next_state,tick=tick+1)
-                    truncated=env.steps>=episode_steps;done=failed|truncated
-                    replay.add({'state':state,'next_state':next_state,'action':action,
-                                'previous_action':last_action,'history':old_history,'step':old_step,'tick':tick,'done':done})
-                    episode_return+=reward
-                    complete_count+=done.sum();complete_return+=(episode_return*done).sum()
-                    complete_time+=(env.steps*done).sum()*env.dt
-                    fallen+=failed.sum();reward_sum+=reward.mean()
-                    for k,v in terms.items():term_sums[k]=term_sums.get(k,0)+v.mean()
-                    fresh_states.append(state);fresh_actions.append(action)
-                    fresh_obs.append(old_history[:,-1]);fresh_goals.append(goals)
-                    episode_return.masked_fill_(done,0)
-                    task.reset(env,done)
-            fresh_states=torch.stack(fresh_states);fresh_actions=torch.stack(fresh_actions)
-            if not torch.isfinite(fresh_states).all() or not torch.isfinite(env.state()).all():
+            (fresh_states,fresh_actions,fresh_obs,fresh_goals),totals=collector.collect(replay)
+            if not (torch.isfinite(fresh_states).all() & torch.isfinite(env.state()).all()):
                 raise RuntimeError('真实仿真出现非有限状态，停止优化')
             wm.update_normalization(fresh_states[:,:training_envs],fresh_actions[:,:training_envs])
-            actor.proprio_normalizer.update(torch.stack(fresh_obs))
-            actor.goal_normalizer.update(torch.stack(fresh_goals))
+            actor.proprio_normalizer.update(fresh_obs)
+            actor.goal_normalizer.update(fresh_goals)
             wm_losses=[];policy_logs={};validation={}
             ready=replay.count>=tc.wm_window
             if ready:
@@ -255,17 +230,21 @@ def main():
                 for _ in range(tc.actor_rounds):
                     policy_logs=imagine(actor,critic,wm,task,replay.sample(tc.actor_batch,env_count=training_envs),cfg,
                                         actor_opt,critic_opt,update_actor)
-            if env.device.type=='cuda':torch.cuda.synchronize(env.device)
-            count=int(complete_count.item())
-            record={'cycle':cycle,'stage':stage,'reward_rate':reward_sum.item()/tc.collect_steps/env.dt,
-                    'episode_return':complete_return.item()/count if count else None,
-                    'episode_seconds':complete_time.item()/count if count else None,
-                    'completed_episodes':count,'fallen':int(fallen.item()),
-                    'world_model_loss':torch.stack(wm_losses).mean().item() if wm_losses else None,
+            # 打包后一次读取 GPU 标量，保留优化前的非有限值检查。
+            metrics={**totals,**policy_logs}
+            if wm_losses:
+                metrics['world_model_loss']=torch.stack(wm_losses).mean()
+            values=dict(zip(metrics,torch.stack(list(metrics.values())).tolist()))
+            count=int(values['count'])
+            record={'cycle':cycle,'stage':stage,'reward_rate':values['reward']/tc.collect_steps/env.dt,
+                    'episode_return':values['returns']/count if count else None,
+                    'episode_seconds':values['duration']/count if count else None,
+                    'completed_episodes':count,'fallen':int(values['fallen']),
+                    'world_model_loss':values.get('world_model_loss'),
                     'replay_transitions':min(replay.count,tc.buffer_steps)*cfg.env.num_envs,
                     'seconds':time.monotonic()-begin,
-                    'reward_terms':{k:v.item()/tc.collect_steps/env.dt for k,v in term_sums.items()},
-                    **{k:v.item() for k,v in policy_logs.items()},**validation}
+                    **{k:values[k] for k in policy_logs},**validation,
+                    'reward_terms':{k[5:]:v/tc.collect_steps/env.dt for k,v in values.items() if k.startswith('term/')}}
             with (run/'metrics.jsonl').open('a') as log:log.write(json.dumps(record,ensure_ascii=False)+'\n')
             ret=f'{record["episode_return"]:.3f}' if count else '--'
             duration=f'{record["episode_seconds"]:.2f}s' if count else '--'

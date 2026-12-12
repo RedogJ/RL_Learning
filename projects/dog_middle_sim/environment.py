@@ -44,8 +44,8 @@ class Environment:
             wp.config.quiet=True
             wp.init(); wp.set_device(str(self.device))
             # Graph 不能录在 Torch 的默认 CUDA stream 0 上；持有专用 Warp stream。
-            self.warp_stream=wp.get_stream(str(self.device))
-            self.torch_stream=torch.cuda.ExternalStream(self.warp_stream.cuda_stream,device=self.device)
+            self.torch_stream=torch.cuda.Stream(device=self.device)
+            self.warp_stream=wp.stream_from_torch(self.torch_stream)
             self.consumer_stream=torch.cuda.current_stream(self.device)
             self.model.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_MULTICCD) | int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD)
             cpu = mujoco.MjData(self.model)
@@ -80,6 +80,10 @@ class Environment:
             yield
             return
         caller=torch.cuda.current_stream(self.device)
+        if caller.cuda_stream == self.torch_stream.cuda_stream:
+            # 整个采集步已在 Warp 流内，不为 step/reset 重复插入事件。
+            yield
+            return
         self.consumer_stream=caller
         self.torch_stream.wait_stream(caller)
         try:
@@ -94,7 +98,7 @@ class Environment:
                            inputs=[self.data.qpos,self.data.qvel,self.data.ctrl,self.target_wp,
                                    self.qids_wp,self.vids_wp,self.cfg.kp,self.cfg.kd,self.ctrl_limits_wp])
             self.mjw.step(self.wmodel,self.data)
-        self.mjw.forward(self.wmodel,self.data)
+        # mjw.step 开头会执行 forward。步后只读取 qpos/qvel，不消费派生的接触或位姿。
 
     def state(self):
         if self.backend == 'warp':
@@ -131,7 +135,6 @@ class Environment:
                 self.mjw.reset_data(self.wmodel,self.data,self.wp.from_torch(mask.contiguous(),dtype=self.wp.bool))
                 self.qpos.copy_(torch.where(mask[:,None],qpos,self.qpos))
                 self.qvel.copy_(torch.where(mask[:,None],qvel,self.qvel))
-                self.mjw.forward(self.wmodel,self.data)
             else:
                 for i in mask.nonzero().flatten().cpu().tolist():
                     d = self.cpu_data[i]
@@ -154,8 +157,10 @@ class Environment:
             raise ValueError('substep_callback is supported only by the CPU backend')
         with self.stream():
             if self.backend=='warp':action.record_stream(self.torch_stream)
-            action = action.detach().clamp(-1,1)
-            targets = (self.default+self.cfg.action_scale*action).clamp(self.limits[:,0],self.limits[:,1])
+            action = action.detach()
+            if self.cfg.clip_pd_target:
+                action = action.clamp(-1, 1)
+            targets = self.cfg.pd_target(action, self.default, self.limits)
             if self.backend == 'warp':
                 self.target.copy_(targets)
                 if self.graph is not None:

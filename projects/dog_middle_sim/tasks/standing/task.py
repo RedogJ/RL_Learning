@@ -19,8 +19,7 @@ class StandingTask:
                 raise ValueError(f'{name} 必须为正')
 
     def targets(self, action):
-        q = self.default + self.cfg.action_scale*action.clamp(-1, 1)
-        return q.clamp(self.limits[:,0],self.limits[:,1])
+        return self.cfg.pd_target(action, self.default, self.limits)
 
     motion_id = None
 
@@ -57,9 +56,16 @@ class StandingTask:
         error = torch.maximum(height,tilt)
         return torch.sigmoid((error-1)/self.cfg.termination_softness) if soft else error > 1
 
-    def reward(self, previous, state, action, last_action, tick=None):
-        pos, q = self.fk(state)
-        old_pos, old_q = self.fk(previous)
+    def reward(self, previous, state, action, last_action, tick=None, *, poses=None):
+        # 单步合并两帧计算。连续想象时传入整段 FK，邻接转移共用同一帧。
+        if poses is None:
+            poses = self.fk(torch.stack((previous, state)))
+            old_pos, pos = poses[0].unbind(0)
+            old_q, q = poses[1].unbind(0)
+        else:
+            positions, rotations = poses
+            old_pos, pos = positions[:-1], positions[1:]
+            old_q, q = rotations[:-1], rotations[1:]
         next_tick = tick + 1 if tick is not None else None
         reference = self.reference_at(next_tick)
         refpos, refq = self.bodies_at(next_tick)

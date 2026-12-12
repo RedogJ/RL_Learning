@@ -48,12 +48,15 @@ class MotionTrackingTask(StandingTask):
         return self.positions[tick], self.rotations[tick]
 
     def command(self, residual, tick):
-        target = self.states[tick + 1, 7:19] + self.cfg.residual_scale * residual
+        target = self.states[tick + 1, 7:19] + self.cfg.residual_scale * residual.clamp(-1, 1)
+        if not self.cfg.clip_pd_target:
+            # [-1,1] 约束策略残差。下发值是相对默认角的编码，不能再截断。
+            return (target - self.default) / self.cfg.action_scale
         target = target.clamp(self.limits[:, 0], self.limits[:, 1])
         return ((target - self.default) / self.cfg.action_scale).clamp(-1, 1)
 
-    def reward(self, previous, state, action, last_action, tick):
-        terms = super().reward(previous, state, action, last_action, tick)
+    def reward(self, previous, state, action, last_action, tick, *, poses=None):
+        terms = super().reward(previous, state, action, last_action, tick, poses=poses)
         error = (state[..., 7:19] - self.states[tick + 1, 7:19]).square().mean(-1)
         cfg = self.reward_cfg
         terms['joint_position'] = self.dt * cfg.joint_position_weight * torch.exp(-error / cfg.joint_position_sigma**2)

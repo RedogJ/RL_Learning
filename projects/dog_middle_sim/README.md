@@ -64,13 +64,19 @@ bash run.sh middle train --task jump_takeoff_v4 --resume latest --cycles 500 --r
 
 `jump_cycle_v5` 读取 `data/nju_jump_0_cycle_v5/{motion.npz,clip.json}`。参考周期 1 s，按 50 Hz 采样为 50 个控制相位，训练时随机起始。沿用 [Jump 奖励](tasks/jump/reward_cfg.py) 和 15 cm 高度误差终止条件。策略跟踪运动参考，存档足底力仅供动力学复核。日志与检查点单独写入 `logs/jump_cycle_v5/`。
 
+此任务的新训练和续训采用 `Config.apply_training_pd()` 中的参数。目标角为下一控制帧的参考角加上 ±1 rad 范围的策略残差。目标角可以超出机械关节范围，MuJoCo 的关节限位和电机力矩限制仍然生效。每个物理步使用 `60 * (目标角 - 实际角) - 1 * 实际角速度`，不引入参考角速度。环境、奖励和 WM 共用目标角解码。
+
+回放旧检查点会沿用训练时的增益和目标角限幅。从旧检查点续训时，残差幅度和控制增益都会改变，同一策略输出会产生不同的力矩。要独立评估这套参数，建议从零启动并使用新的运行名称。
+
 从零启动、后续续训和回放分别运行下列命令。
 
 ```bash
 bash run.sh middle train --task jump_cycle_v5 --num-envs 64 --cycles 500 --run-name jump_v5_01
-bash run.sh middle train --task jump_cycle_v5 --resume latest --cycles 500 --run-name jump_v5_02
+bash run.sh middle train --task jump_cycle_v5 --resume latest --wm-batch 512 --cycles 500 --run-name jump_v5_02
 bash run.sh middle play --task jump_cycle_v5 --checkpoint latest --show-reference --speed 0.5
 ```
+
+新训练默认每次 WM 更新采样 512 个窗口，每个窗口 8 步，每轮更新 10 次。续训会沿用检查点中的训练参数。旧模型首次切换到新批量时，请显式传入 `--wm-batch 512`，之后的新检查点会保存这个值。
 
 也可以从同源的 v3 或 v4 迁移。首次迁移要用源检查点路径，保留源任务的参考文件。沿用 Actor、世界模型、两者的优化器和累计轮次，重新初始化 Critic 并重新采集 replay。服务器已有 v4 训练记录时，从仓库根目录运行下列命令，替换为实际检查点路径。
 
@@ -229,6 +235,7 @@ bash run.sh middle check
 dog_middle_sim/
 ├── config.py                   # 仿真、网络、训练参数
 ├── environment.py              # 原生 MuJoCo / Warp 后端、PD、reset、历史观测
+├── collection.py               # 策略推理、单步采集、回合统计和 Replay 写入
 ├── physics.py                  # Warp PD kernel；CUDA Graph物理子步
 ├── math_utils.py               # 连续状态、四元数和坐标变换
 ├── kinematics.py               # 支持同一 body 多 hinge 的可微身体运动学
@@ -262,7 +269,7 @@ dog_middle_sim/
 - Actor：10帧42D自身历史；10帧21D参考经目标编码器得到32D latent，再与历史一起解码12D有界动作。
   静止参考的未来10帧内容相同；目标含关节角12、机身坐标相对位置3、相对朝向6D。
   Actor隐藏层为512/256/128，较官方默认缩小，配置可调整。
-- 动作范围[-1,1]；目标角 = 默认站姿角 + 0.25 rad × 动作，再裁到关节限位；每个物理步按每个执行器的 ctrlrange 限制 PD 力矩。
+- Actor 输出范围为 [-1,1]。站立任务以默认站姿为中心，运动任务以下一帧参考角为中心。除上述 jump_cycle_v5 新控制配置外，默认偏移上限为 0.25 rad，目标角裁到关节限位。每个物理步按每个执行器的 ctrlrange 限制 PD 力矩。
 - Actor自身观测中的关节速度乘0.1、角速度乘0.2；WM状态和误差日志始终使用真实物理单位。
 - 输入归一化由新数据持续更新；WM监督损失按固定物理误差尺度配权。
 - Critic包含34D状态表示、210D目标、420D自身历史、4D context、1D剩余时间；隐藏层256/128。
@@ -275,7 +282,9 @@ dog_middle_sim/
 - 真实采集默认附加0.1动作探索噪声，回放采用确定性Actor。reset关节/倾斜噪声逐环境独立采样。
 - 新增数据每cycle32步，Replay容量320步，即充满后每cycle替换10%；窗口遇到失败/超时后不监督后续跨reset内容。
 - 环境数至少4时，固定保留约20%环境用于WM验证，不进入WM监督batch或想象起点。
-- Torch/Warp使用显式stream依赖；固定形状物理子步录入CUDA Graph；不在每个控制步做全设备同步。
+- Warp 训练在同一条 CUDA 流上依次执行策略图、物理图、奖励与重置图。前两个控制步用于预热，也写入 Replay。加 `--no-cuda-graph` 可关闭三段图捕获。
+- Warp 步进后直接读取关节与基座状态，奖励通过并行 FK 计算各刚体位姿。若以后需要直接读取步后的接触或刚体派生量，请先更新对应的物理量。
+- 想象中仍按时间顺序选动作和预测下一状态。整段展开后一次计算各帧 FK 和奖励，连续两步共用中间帧，梯度可沿整段轨迹回传。
 
 ## 奖励与指标
 

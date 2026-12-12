@@ -57,7 +57,7 @@ class Dynamics(nn.Module):
         self.dt=1/cfg.env.control_hz
         substeps=cfg.env.physics_hz//cfg.env.control_hz
         self.coeff=(substeps+1)/(2*substeps)
-        self.action_scale=cfg.env.action_scale
+        self.env_cfg=cfg.env
         self.register_buffer('default',default.clone())
         self.register_buffer('limits',limits.clone())
         self.normalizer=Normalizer([.1]+[.1]*3+[.2]*3+[.5]*3+[.1]*12+[1.]*12)
@@ -67,7 +67,7 @@ class Dynamics(nn.Module):
         nn.init.zeros_(self.net[-1].weight);nn.init.zeros_(self.net[-1].bias)
 
     def processed(self,action):
-        return (self.default+self.action_scale*action.clamp(-1,1)).clamp(self.limits[:,0],self.limits[:,1])
+        return self.env_cfg.pd_target(action, self.default, self.limits)
 
     @torch.no_grad()
     def update_normalization(self,states,actions):

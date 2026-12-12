@@ -12,6 +12,8 @@ from .build_model import JOINTS
 from .config import Config, from_dict, NJU_JUMP_TASKS
 from .tasks.jump.task import JUMP_VERSIONS, check_transfer
 from .environment import Environment
+from .collection import Collector
+from .replay import Replay
 from .optimize_jump import JumpRetarget, joint_balance
 from .reference import Motion
 from .tasks.jump_forward_b.task import ForwardJumpTask
@@ -19,6 +21,99 @@ from .train import make_modules, make_task
 from .learner import imagine
 from .math_utils import exp_quat
 from .vertical_vmc import inspect_spline_vertical
+
+
+def check_sequence_reward(task):
+    ticks = torch.arange(5)[:, None] + torch.tensor([3, 25, 48])
+    refs = task.reference_at(ticks)
+    states = (refs + 0.01 * torch.randn_like(refs)).requires_grad_()
+    actions = (0.1 * torch.randn_like(states[..., 7:19])).requires_grad_()
+    separate = torch.stack([sum(task.reward(states[i], states[i+1], actions[i+1], actions[i],
+                                             ticks[i]).values()) for i in range(4)])
+    batched = sum(task.reward(states[:-1], states[1:], actions[1:], actions[:-1], ticks[:-1],
+                              poses=task.fk(states)).values())
+    torch.testing.assert_close(batched, separate)
+    for grad, expected in zip(torch.autograd.grad(batched.sum(), (states, actions)),
+                              torch.autograd.grad(separate.sum(), (states, actions))):
+        torch.testing.assert_close(grad, expected, atol=2e-6, rtol=1e-5)
+    print('PASS：整段 FK 的奖励与状态、动作梯度和逐步计算一致')
+
+
+def check_jump_pd():
+    cfg = Config.for_task('jump_cycle_v5')
+    cfg.env.num_envs = 2
+    cfg.model.wm_width = 64
+    assert (cfg.env.kp, cfg.env.kd, cfg.env.residual_scale, cfg.env.clip_pd_target) == (60, 1, 1, False)
+    env = Environment(cfg.env, 'cpu', 'cpu')
+    task, _, wm, _ = make_modules(cfg, env)
+    ticks = torch.tensor([24, 24])
+    residual = torch.tensor([1., -1.])[:, None].expand(2, 12).requires_grad_()
+    cmd = task.command(residual, ticks)
+    wanted = task.reference_at(ticks + 1)[:, 7:19] + residual
+    assert (wanted > env.limits[:, 1]).any() and (wanted < env.limits[:, 0]).any()
+    torch.testing.assert_close(task.targets(cmd), wanted)
+    torch.testing.assert_close(wm.processed(cmd), wanted)
+    torch.testing.assert_close(torch.autograd.grad(wm.processed(cmd).sum(), residual)[0],
+                               torch.ones_like(residual))
+    # 即使编码值超过 1，解码时也不能截断已限定过的残差。
+    encoded = torch.full_like(cmd, 1.05)
+    torch.testing.assert_close(wm.processed(encoded), env.default + cfg.env.action_scale * encoded)
+    task.reset(env, torch.ones_like(env.steps, dtype=torch.bool), randomize=False)
+    before = env.state()
+    observed = []
+    def record(i, data, target, torque):
+        np.testing.assert_allclose(target, wanted[i].detach().numpy(), atol=1e-6)
+        np.testing.assert_allclose(data.ctrl, np.clip(torque, *env.model.actuator_ctrlrange.T))
+        observed.append(torque.copy())
+    env.step(cmd, substep_callback=record)
+    torch.testing.assert_close(env.last_action, cmd.detach())
+    expected = 60 * (wanted.detach() - before[:, 7:19]) - before[:, 25:37]
+    np.testing.assert_allclose(observed[0], expected[0].numpy(), atol=2e-5)
+    assert len(observed) == 2 * env.substeps
+    old = asdict(cfg)
+    old['env'].pop('clip_pd_target')
+    old['env'].update(kp=40., residual_scale=.25)
+    legacy = from_dict(old)
+    assert legacy.env.clip_pd_target and legacy.env.kp == 40.
+    legacy.apply_training_pd()
+    assert legacy.env == cfg.env
+    print('PASS：v5 残差边界、目标解码和梯度、执行器力矩限幅、旧存档回放与续训')
+
+
+def check_collection():
+    cfg = Config.for_task('jump_cycle_v5')
+    cfg.env.num_envs = 8
+    cfg.env.episode_seconds = .10
+    cfg.model.wm_width = 64
+    cfg.train.collect_steps = 7
+    env = Environment(cfg.env)
+    task, actor, _, _ = make_modules(cfg, env)
+    collector = Collector(env, task, actor, cfg)
+    replay = Replay(cfg.train.collect_steps, env.device)
+    task.reset(env, torch.ones_like(env.steps, dtype=torch.bool))
+    env.steps[0] = 2  # 交错超时，检查图捕获后的掩码和跨轮写回。
+    for i in range(2):
+        fresh, totals = collector.collect(replay)
+        row = replay.storage
+        torch.testing.assert_close(fresh[0], row['state'])
+        torch.testing.assert_close(fresh[1], row['action'])
+        torch.testing.assert_close(fresh[2], row['history'][:, :, -1])
+        torch.testing.assert_close(fresh[3], task.goal(row['state'], row['tick']))
+        assert totals['count'] == row['done'].sum() and totals['count'] > 0
+        assert (row['step'][1:] == torch.where(row['done'][:-1], 0, row['step'][:-1]+1)).all()
+        active = ~row['done'][:-1]
+        torch.testing.assert_close(row['next_state'][:-1][active], row['state'][1:][active])
+        # 从回放重算策略并检查同一条图在权重更新后读到新值，噪声没有被冻结。
+        with torch.no_grad():
+            offsets = row['action'] * cfg.env.action_scale + env.default - task.states[row['tick']+1, 7:19]
+            residual = offsets / cfg.env.residual_scale
+            if i == 0:
+                assert residual.std(dim=0).mean() > .01
+                actor.decoder[-1].bias.fill_(.5)
+            else:
+                assert residual.mean() > .2
+    assert collector.policy_graph is not None
+    print('PASS：采集图跨轮更新、探索、独立重置、Replay 环形覆盖及归一化输入')
 
 
 def main():
@@ -121,6 +216,8 @@ def main():
     v5_cfg = Config.for_task('jump_cycle_v5')
     v5_cfg.env.num_envs = 3
     v5 = make_task(from_dict(asdict(v5_cfg)), flip_env)
+    check_sequence_reward(v5)
+    check_jump_pd()
     assert v5.motion_path.parent.name == 'nju_jump_0_cycle_v5'
     assert v5.phase_count == 50 and v5_cfg.env.height_threshold == .15
     ticks = torch.tensor([25, 49, 50])
@@ -307,6 +404,7 @@ def main():
         assert not torch.allclose(with_graph[0,7:19],with_graph[1,7:19],atol=1e-6)
         gpu.graph=graph
         print('PASS：Warp Graph 与普通步进一致；单环境动作不串扰其他环境')
+        check_collection()
 
 
 if __name__=='__main__':
