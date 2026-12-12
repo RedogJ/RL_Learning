@@ -1,0 +1,26 @@
+{
+  "format": "middle_motion_v1",
+  "model_sha256": "c65e8ada5e7508264e0bc262b5b48319d855242403e6d935519ef60e035f646f",
+  "source": "projects/go2_mujoco_mimic/data/go2_flip_to/sideflip_left_30hz/motion.npy",
+  "cycle_delta_yaw_rad": 0.0,
+  "duration_seconds": 2.4,
+  "joint_cycle_gap_rad": 0.0,
+  "fps": 480,
+  "purpose": "single_jump_cycle_refinement",
+  "parent_reference": "go2_sideflip_left_virtual_hips_dynamics",
+  "parent_motion_sha256": "f66262b658b0c8e504030b013adc5ffec8ab828c250c54769fd095ff7900bbac",
+  "flight_interval_seconds": [
+    0.9895833333333334,
+    1.4145833333333333
+  ],
+  "airborne_phases": [
+    {
+      "first_frame": 475,
+      "last_frame": 679
+    }
+  ],
+  "parent_hip_clearance": {
+    "clearance_mm": 3.0
+  },
+  "continuous_dynamics_passed": false
+}

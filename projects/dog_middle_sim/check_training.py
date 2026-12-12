@@ -9,8 +9,9 @@ import mujoco
 import torch
 
 from .build_model import JOINTS
-from .config import Config, from_dict, NJU_JUMP_TASKS
+from .config import Config, from_dict, NJU_JUMP_TASKS, SIDEFLIP_TASKS
 from .tasks.jump.task import JUMP_VERSIONS, check_transfer
+from .tasks.sideflip.task import SIDEFLIP_VERSIONS
 from .environment import Environment
 from .collection import Collector
 from .replay import Replay
@@ -39,14 +40,14 @@ def check_sequence_reward(task):
     print('PASS：整段 FK 的奖励与状态、动作梯度和逐步计算一致')
 
 
-def check_jump_pd():
-    cfg = Config.for_task('jump_cycle_v5')
+def check_v5_pd(task_name):
+    cfg = Config.for_task(task_name)
     cfg.env.num_envs = 2
     cfg.model.wm_width = 64
     assert (cfg.env.kp, cfg.env.kd, cfg.env.residual_scale, cfg.env.clip_pd_target) == (60, 1, 1, False)
     env = Environment(cfg.env, 'cpu', 'cpu')
     task, _, wm, _ = make_modules(cfg, env)
-    ticks = torch.tensor([24, 24])
+    ticks = torch.full((2,),task.phase_count//2-1)
     residual = torch.tensor([1., -1.])[:, None].expand(2, 12).requires_grad_()
     cmd = task.command(residual, ticks)
     wanted = task.reference_at(ticks + 1)[:, 7:19] + residual
@@ -77,11 +78,11 @@ def check_jump_pd():
     assert legacy.env.clip_pd_target and legacy.env.kp == 40.
     legacy.apply_training_pd()
     assert legacy.env == cfg.env
-    print('PASS：v5 残差边界、目标解码和梯度、执行器力矩限幅、旧存档回放与续训')
+    print(f'PASS：{task_name} 残差边界、目标解码和梯度、执行器力矩限幅、旧存档回放与续训')
 
 
-def check_collection():
-    cfg = Config.for_task('jump_cycle_v5')
+def check_collection(task_name):
+    cfg = Config.for_task(task_name)
     cfg.env.num_envs = 8
     cfg.env.episode_seconds = .10
     cfg.model.wm_width = 64
@@ -212,12 +213,27 @@ def main():
     torch.testing.assert_close(optimized.targets(cmd), optimized.reference_at(ticks+1)[:, 7:19],
                                atol=3e-6, rtol=1e-5)
     print('PASS：优化侧翻使用独立指纹；120 个控制相位、零相位重置及跨周期控制目标正确')
+    assert set(SIDEFLIP_TASKS) == set(SIDEFLIP_VERSIONS)
+    cycle_cfg = Config.for_task('sideflip_cycle_v5')
+    cycle_cfg.env.num_envs = 3
+    assert cycle_cfg.reward == flip_cfg.reward and cycle_cfg.env.height_threshold == .15
+    assert Config.for_task('sideflip_virtual_hips').env.clip_pd_target
+    cycle_flip = make_task(from_dict(asdict(cycle_cfg)), flip_env)
+    assert cycle_flip.motion_path.parent.name == 'go2_sideflip_left_cycle_v5'
+    assert cycle_flip.phase_count == 120 and cycle_flip.motion_id != optimized.motion_id
+    full = torch.arange(cycle_flip.phase_count+1)
+    assert not cycle_flip.termination(cycle_flip.reference_at(full), tick=full).any()
+    cmd = cycle_flip.command(torch.zeros(3, 12), ticks)
+    torch.testing.assert_close(cycle_flip.targets(cmd), cycle_flip.reference_at(ticks+1)[:, 7:19],
+                               atol=3e-6, rtol=1e-5)
+    check_v5_pd('sideflip_cycle_v5')
+    print('PASS：侧翻 V5 独立参考、倒置姿态、跨周期目标及存档配置')
     assert set(NJU_JUMP_TASKS) == set(JUMP_VERSIONS)
     v5_cfg = Config.for_task('jump_cycle_v5')
     v5_cfg.env.num_envs = 3
     v5 = make_task(from_dict(asdict(v5_cfg)), flip_env)
     check_sequence_reward(v5)
-    check_jump_pd()
+    check_v5_pd('jump_cycle_v5')
     assert v5.motion_path.parent.name == 'nju_jump_0_cycle_v5'
     assert v5.phase_count == 50 and v5_cfg.env.height_threshold == .15
     ticks = torch.tensor([25, 49, 50])
@@ -404,7 +420,8 @@ def main():
         assert not torch.allclose(with_graph[0,7:19],with_graph[1,7:19],atol=1e-6)
         gpu.graph=graph
         print('PASS：Warp Graph 与普通步进一致；单环境动作不串扰其他环境')
-        check_collection()
+        for name in ('jump_cycle_v5', 'sideflip_cycle_v5'):
+            check_collection(name)
 
 
 if __name__=='__main__':

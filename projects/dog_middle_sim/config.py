@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import math
 from .tasks.standing.reward_cfg import RewardCfg
 
-SIDEFLIP_TASKS = ("sideflip", "sideflip_dynamics", "sideflip_virtual_hips")
+SIDEFLIP_TASKS = ("sideflip", "sideflip_dynamics", "sideflip_virtual_hips", "sideflip_cycle_v5")
 NJU_JUMP_TASKS = ("jump", "jump_dynamics_v3", "jump_takeoff_v4", "jump_cycle_v5")
 JUMP_TASKS = (*NJU_JUMP_TASKS, "jump_forward_b", "jump_forward_b_third_joint")
 TASK_NAMES = ("standing", "canter", "pace", *SIDEFLIP_TASKS, *JUMP_TASKS)
@@ -87,7 +87,7 @@ class Config:
 
     def apply_training_pd(self):
         # 仅新训练和续训应用当前控制参数。play / evaluate 按存档还原。
-        if self.task == 'jump_cycle_v5':
+        if self.task in ('jump_cycle_v5', 'sideflip_cycle_v5'):
             self.env.residual_scale = 1.0  # rad
             self.env.clip_pd_target = False
             self.env.kp = 60.0

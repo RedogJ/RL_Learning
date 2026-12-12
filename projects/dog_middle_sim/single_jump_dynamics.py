@@ -154,8 +154,9 @@ def main():
     parser.add_argument('--motion', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--iterations', type=int, help='默认 12；精修全周期时默认 100')
-    parser.add_argument('--refine-takeoff', action='store_true', help='以已导出的单跳为输入，搜索离地时刻并联合精修支撑、腾空和落地')
+    parser.add_argument('--refine-takeoff', action='store_true', help='从单跳或四髋侧翻动力学轨迹联合精修支撑、腾空和落地')
     parser.add_argument('--takeoff-shift-ms', type=float, help='指定相对离地时刻（毫秒），默认自动搜索')
+    parser.add_argument('--landing-advance-ms', type=float, help='独立指定提前落地的毫秒数，默认随离地偏移联动')
     parser.add_argument('--smoothing', type=float, default=0.7, help='周期关节序列的高斯平滑尺度（原始帧）')
     parser.add_argument('--swing-hip-weight', type=float, default=DEFAULT_SWING_HIP_WEIGHT,
                         help='非支撑腿髋侧摆角对原运动学参考的软跟踪权重（每弧度），0 关闭')
@@ -164,6 +165,9 @@ def main():
         args.iterations = 100 if args.refine_takeoff else 12
     if args.takeoff_shift_ms is not None and not np.isfinite(args.takeoff_shift_ms):
         parser.error('--takeoff-shift-ms 必须是有限数')
+    if args.landing_advance_ms is not None and (not args.refine_takeoff or
+            not np.isfinite(args.landing_advance_ms) or args.landing_advance_ms < 0):
+        parser.error('--landing-advance-ms 需配合 --refine-takeoff，且必须是非负有限数')
     if not np.isfinite(args.swing_hip_weight) or args.swing_hip_weight < 0:
         parser.error('--swing-hip-weight 需要为有限非负数')
     if args.output.exists() or args.iterations < 1 or not np.isfinite(args.smoothing) or args.smoothing < 0:
@@ -176,7 +180,8 @@ def main():
             result = tmp/'result'
             result.mkdir()
             refine_takeoff(args.motion, result, args.iterations,
-                           None if args.takeoff_shift_ms is None else args.takeoff_shift_ms/1000)
+                           None if args.takeoff_shift_ms is None else args.takeoff_shift_ms/1000,
+                           None if args.landing_advance_ms is None else args.landing_advance_ms/1000)
             result.rename(args.output)
             return
         subprocess.run([sys.executable, '-m', 'dog_middle_sim.virtual_leg_com', '--motion',

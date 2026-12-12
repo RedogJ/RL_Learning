@@ -22,7 +22,7 @@ from .tasks.standing.task import StandingTask
 from .tasks.canter.task import CanterTask
 from .tasks.pace.task import PaceTask
 from .tasks.jump.task import JUMP_VERSIONS, check_transfer
-from .tasks.sideflip.task import SideflipTask, DynamicsSideflipTask, VirtualHipsSideflipTask
+from .tasks.sideflip.task import SIDEFLIP_VERSIONS
 from .tasks.jump_forward_b.task import ForwardJumpTask, ThirdJumpTrackingTask
 from .build_model import JOINTS,OUTPUT
 
@@ -58,12 +58,8 @@ def make_task(cfg,env):
         return ThirdJumpTrackingTask(cfg,env,fk)
     if cfg.task == "jump_forward_b":
         return ForwardJumpTask(cfg,env,fk)
-    if cfg.task == "sideflip_virtual_hips":
-        return VirtualHipsSideflipTask(cfg,env,fk)
-    if cfg.task == "sideflip_dynamics":
-        return DynamicsSideflipTask(cfg,env,fk)
-    if cfg.task == "sideflip":
-        return SideflipTask(cfg,env,fk)
+    if cfg.task in SIDEFLIP_VERSIONS:
+        return SIDEFLIP_VERSIONS[cfg.task](cfg,env,fk)
     if cfg.task == "canter":
         return CanterTask(cfg,env,fk)
     if cfg.task == "pace":

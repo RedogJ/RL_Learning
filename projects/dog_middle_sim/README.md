@@ -146,6 +146,45 @@ bash run.sh middle virtual-leg --hip-layout --source "$source_motion" --output "
 bash run.sh middle optimize-sideflip --motion "$data/sideflip_hips_trial/motion.npz" --output "$data/sideflip_hips_trial_dynamics"
 ```
 
+### 左侧翻全周期精修参考
+
+`go2_sideflip_left_cycle_v5` 由四髋版 `go2_sideflip_left_virtual_hips_dynamics` 生成。先按 MuJoCo 球形足底重建支撑时序，在 120 Hz 上求初值，再用 480 Hz 联合调整机身、关节与接触力。保持 2.4 秒周期和约 25.84 cm 侧移。任务 `sideflip_cycle_v5` 使用新版参考，其他侧翻任务保留原有轨迹和控制配置。
+
+#### 服务器训练
+
+随代码提交 `data/go2_sideflip_left_cycle_v5/` 下的 `motion.npz`、`clip.json` 和 `audit.json`。从仓库根目录启动，首轮从零训练。续训只读取同一任务的检查点。
+
+```bash
+bash run.sh middle train --task sideflip_cycle_v5 --num-envs 2048 --cycles 1000 --run-name sideflip_v5_01
+bash run.sh middle train --task sideflip_cycle_v5 --resume latest --cycles 1000 --run-name sideflip_v5_02
+bash run.sh middle play --task sideflip_cycle_v5 --checkpoint latest --show-reference --speed 0.5
+```
+
+日志位于 `logs/sideflip_cycle_v5/`。启动时核对 `参考=go2_sideflip_left_cycle_v5` 和 `PD kp=60 kd=1 residual_scale=1 clip_pd_target=False`。策略以 50 Hz 更新，在 120 个相位中随机起始。PD 以 500 Hz 执行，目标角为下一个控制时刻的参考角加上 ±1 rad 内的残差，保留电机力矩上限。奖励沿用 `tasks/sideflip/reward_cfg.py`。高度偏差超过 15 cm、重力投影 Z 分量与参考相差超过 0.8 或达到 10 秒都会重置。
+
+#### 查看和重新生成参考
+
+在仓库根目录慢放或复核离散动力学。同步对照视频见 [侧翻参考对比](videos/sideflip_cycle_v5_comparison.mp4)，左右分别是原四髋版和精修版，均为四分之一速运动学回放。
+
+```bash
+data=projects/dog_middle_sim/data
+motion="$data/go2_sideflip_left_cycle_v5/motion.npz"
+bash run.sh middle reference --motion "$motion" --speed 0.25
+bash run.sh middle check-dynamics --motion "$motion" --audit-jump
+```
+
+复现时选用一个新目录。以下两个时间偏移分别相对插值后主腾空段的离地和落地边界，按各级采样间隔取整。显式指定时序后，优化器按这组时序求解。导出前再次按足底接触几何检查支撑力、力矩、碰撞与起落冲量。
+
+```bash
+data=projects/dog_middle_sim/data
+bash run.sh middle single-jump-dynamics --refine-takeoff \
+  --motion "$data/go2_sideflip_left_virtual_hips_dynamics/motion.npz" \
+  --takeoff-shift-ms 20 --landing-advance-ms 16 --iterations 55 \
+  --output "$data/sideflip_cycle_rebuild"
+```
+
+`audit.json` 的两组数据都在 480 Hz 下计算。旧版按播放时的插值方式加密后再检查。新版的 1,152 个离散帧通过检查，腿间距离另以 1,920 Hz 复查。落地前左后髋力矩接近上限，实际跟踪效果仍需在闭环中验证。
+
 ## 连续前跳 B 训练
 
 `jump_forward_b` 从首周期内随机相位初始化，按 50 Hz 采样循环连续样条。播放默认从第 0 相位开始，蓝色模型显示当前时刻的参考姿态。机身高度与同一时刻参考的绝对误差超过 0.15 m，或重力投影 Z 分量差超过 0.8 时触发重置，回合上限 10 s。

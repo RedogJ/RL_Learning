@@ -6,7 +6,8 @@ import numpy as np
 
 from .check_dynamics import speed_audit, supporting
 from .reference import Motion
-from .takeoff_refinement import JumpFit, audit_jump, increment, violations
+from .takeoff_refinement import (JumpFit, audit_jump, increment, sideflip_degrees,
+                                 sideflip_seed, violations)
 
 
 DATA = Path(__file__).parent/'data'
@@ -61,6 +62,29 @@ class JumpRegression(unittest.TestCase):
         self.assertTrue(fit.stance[fit.landing].any())
         with self.assertRaises(ValueError):
             fit.schedule(fit.last)
+
+
+class SideflipRegression(unittest.TestCase):
+    def test_support_uses_mjcf_soles_and_separate_event_times(self):
+        source = Motion(DATA/'go2_sideflip_left_virtual_hips_dynamics/motion.npz')
+        seed = sideflip_seed(source)
+        self.assertLess(np.max(abs(seed.targets[0,:,2])), 1e-6)
+        self.assertGreater(np.max(abs(source.targets[0,:,2])), .001)
+        fit = JumpFit(seed)
+        fit.schedule(fit.first+10, 8, four_foot_support=True)
+        self.assertEqual((fit.release,fit.landing),(475,680))
+        self.assertTrue(fit.stance[:475].all())
+        self.assertFalse(fit.stance[475:680].any())
+        self.assertTrue(fit.stance[680:].all())
+
+    def test_full_rotation_and_saved_force_history(self):
+        clip = Motion(DATA/'go2_sideflip_left_cycle_v5/motion.npz')
+        self.assertAlmostEqual(sideflip_degrees(clip.qpos),360.)
+        self.assertAlmostEqual(clip.duration,2.4)
+        report = audit_jump(clip,3.)
+        self.assertEqual(violations(report),[])
+        self.assertEqual(report['full_cycle'],{'ok':1152})
+        self.assertLess(report['trace']['loaded_slip_m_s'],.1)
 
 
 if __name__ == '__main__':
