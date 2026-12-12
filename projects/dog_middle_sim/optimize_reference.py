@@ -3,7 +3,6 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import xml.etree.ElementTree as ET
 
 import mujoco
 import numpy as np
@@ -11,7 +10,7 @@ from scipy import sparse
 from scipy.optimize import Bounds, LinearConstraint, NonlinearConstraint, minimize
 from scipy.spatial.transform import Rotation
 
-from .build_model import JOINTS, LEGS, OUTPUT, SOURCE, ROOT
+from .build_model import JOINTS, LEGS, OUTPUT, ROOT, joint_speed_limits
 from .retarget import DEFAULT_OUTPUT, rotation, quaternion, relative_foot_motion, source_cycle, body_reference, cycle_joint_angles
 
 
@@ -331,10 +330,7 @@ def export_cycle(seed, relative, heights, times, clip, args, actual_seed=None, r
     np.testing.assert_allclose(endpoint[7:], seed[-1, 7:], atol=1e-6)
     np.testing.assert_allclose(rotation(endpoint[3:7]).as_matrix(), rotation(seed[-1, 3:7]).as_matrix(), atol=1e-6)
     np.testing.assert_allclose(seed[0, 2], seed[-1, 2], atol=1e-7)
-    urdf = ET.parse(SOURCE)
-    vmax = np.array([float(urdf.find(f"./joint[@name='{name}']/limit").get('velocity')) for name in JOINTS])
-    if not np.all(np.isfinite(vmax) & (vmax > 0)):
-        raise ValueError('URDF 中的关节限速无效')
+    vmax = joint_speed_limits()
     knee_motion = None
     if knee_weight:
         # Go2 的 calf 负向屈膝；middle 当前站立/行走分支的 LOW 正向屈膝。

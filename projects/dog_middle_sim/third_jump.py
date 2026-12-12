@@ -9,6 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .build_model import JOINTS
+from .check_dynamics import supporting
 from .free_flight import FreeFlight
 from .landing_support import BASE, Landing, POSE_SCALE, Stance, fitted_state, witness
 from .reference import Motion
@@ -36,7 +37,7 @@ def summarize(problem, state_at):
             flight_force.append(np.linalg.norm(demand[:3]))
         else:
             s = np.array(result['foot_tangent_speed_m_s'])
-            slip.extend(s[np.abs(result['feet_mm']) <= .1])
+            slip.extend(s[supporting(np.asarray(result['feet_mm'])/1000)])
     all_rows = [row for rows in groups.values() for row in rows]
     return dict(groups={name: [sum(row['ok'] for row in rows), len(rows)] for name, rows in groups.items()},
                 first_failed=first_bad, angular_momentum_span=np.ptp(angular_momentum,axis=0).tolist(),
@@ -165,7 +166,7 @@ def main():
         dest = Path(tmp)/'preview'
         dest.mkdir()
         np.savez_compressed(dest/'motion.npz',qpos=poses,qvel=velocities,target_feet=soles,times=motion.times,
-                            fps=motion.fps,joint_names=JOINTS,stance=np.abs(np.asarray(soles)[:,:,2])<=.0001)
+                            fps=motion.fps,joint_names=JOINTS,stance=supporting(np.asarray(soles)[:,:,2]))
         np.savez_compressed(dest/'third_fit.npz',start=fit.start,end=fit.end,coef=fit.coef,
                             transition_bounds=[(w.start,w.end) for w in transition_fits], transition_scales=scales,
                             takeoff_coef=transition_fits[0].coef,landing_coef=transition_fits[1].coef)

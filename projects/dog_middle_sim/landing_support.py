@@ -12,7 +12,7 @@ from scipy.optimize import linprog
 from scipy.spatial.transform import Rotation
 
 from .build_model import JOINTS, LEGS
-from .check_dynamics import force_rays, minimum_load
+from .check_dynamics import force_rays, minimum_load, supporting
 from .jump_spline import JumpSpline
 from .optimize_jump import JumpRetarget
 from .reference import Motion
@@ -39,9 +39,7 @@ class Landing:
         meta = self.motion.metadata
         if meta.get('purpose') != 'virtual_leg_ballistic_com_preview':
             raise ValueError('输入必须包含周期弹道质心样条')
-        plant = JumpRetarget.__new__(JumpRetarget)
-        plant.motor_vmc = True
-        plant.initialize_model()
+        plant = JumpRetarget.motor_plant()
         self.plant = plant
         self.m, self.d = plant.model, plant.data
         self.spline = JumpSpline(self.m, self.motion.delta_yaw, self.motion.delta_translation)
@@ -100,7 +98,7 @@ class Landing:
         moving = abs(w[6:]) > 1e-5
         dry = m.dof_frictionloss[6:]
         f[6:] += np.where(moving,dry*np.sign(w[6:]),0.)
-        active = abs(feet[:,2]) <= .0001
+        active = supporting(feet[:,2])
         resp = force_rays(m,d,plant.feet[active],m.geom('ground').id,False)
         ratio = minimum_load(resp,f,plant.limits,np.where(moving,0.,dry),self.tol,np.ones(12,bool))
         mesh = min(d.geom_xpos[g,2]+(verts @ d.geom_xmat[g].reshape(3,3)[2]).min()
@@ -202,9 +200,8 @@ class Stance:
                          p.plant.bounds[:,0],-p.plant.speed]
                 hi=np.r_[np.zeros(6),cap,np.full(4,np.inf),np.zeros(2*len(ids)),np.inf,
                          p.plant.bounds[:,1],p.plant.speed]
-                hi[18+ids]=.00001
-                # Relative weights are in physical units. Give the interior precedence over the
-                # joins to the unmodified flight, where the reference may demand an impulse.
+                hi[18+ids]=-.000005
+                # Use the same physical scales up to the flight boundary.
                 weight=np.r_[np.full(3,4.),np.full(3,30.),np.full(12,20.),np.full(4,1.2e5),
                              np.full(2*len(ids),60.),8e4,np.full(12,2e3),np.full(12,40.)]
                 if not len(ids):
@@ -214,7 +211,6 @@ class Stance:
                     weight[:6] *= 15.
                     weight[6:18] *= 18.
                     weight[18:22] *= 2.
-                weight *= min(1.,(min(t-self.start,self.end-t)/2.5)**2)
                 if t in self.hip_targets:
                     # One soft L1 residual per swing hip, in radians relative to the kinematic clip.
                     dims, targets = self.hip_targets[t]
@@ -257,7 +253,7 @@ def witness(problem,state):
     """Reallocate forces from scratch with exact base equations and bounded motors."""
     p=problem
     _,w,demand,feet,jac=p.physics(state)
-    ids=np.flatnonzero(abs(feet[:,2])<=.0001)
+    ids=np.flatnonzero(supporting(feet[:,2]))
     if not len(ids):
         return None
     response=force_rays(p.m,p.d,p.plant.feet[ids],p.m.geom('ground').id,False)
@@ -356,7 +352,7 @@ def main():
     with TemporaryDirectory(dir=args.output.parent) as tmp:
         dest=Path(tmp)/'preview';dest.mkdir()
         np.savez_compressed(dest/'motion.npz',qpos=poses,qvel=vel,target_feet=feet,times=p.motion.times,
-                            fps=p.motion.fps,joint_names=JOINTS,stance=np.abs(np.asarray(feet)[:,:,2])<=.0001)
+                            fps=p.motion.fps,joint_names=JOINTS,stance=supporting(np.asarray(feet)[:,:,2]))
         np.savez_compressed(dest/'support_fit.npz', bounds=np.array([(w.start,w.end) for w in windows]),
                             **{f'pose_coeff_{i}':w.coef for i,w in enumerate(windows)})
         (dest/'validation.json').write_text(json.dumps(validate_between_samples(p,windows),indent=2)+'\n')

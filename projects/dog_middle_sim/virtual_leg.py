@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import json
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,7 +9,7 @@ import mujoco
 import numpy as np
 from scipy.optimize import least_squares
 
-from .build_model import JOINTS, LEGS, OUTPUT, ROOT, SOURCE as MIDDLE_URDF
+from .build_model import JOINTS, LEGS, OUTPUT, ROOT, joint_speed_limits
 from .retarget import B, body_reference, cycle_joint_angles, quaternion, rotation, source_cycle
 
 GO = ROOT / 'assets/unitree_model/Go2/mjcf/go2.xml'
@@ -227,7 +226,7 @@ def retarget(dest, source=SOURCE):
         foot_xyz.append(points)
     # All IK branches give the same foot position. Prefer branches that keep the
     # actual lower-leg and motor housings clear of the floor at the chosen root height.
-    limits = ET.parse(MIDDLE_URDF).getroot()
+    limits = joint_speed_limits()
     for i, (leg, choices) in enumerate(branch_sets):
         leg_meshes = [(g, vs) for g, vs in meshes if model.geom(g).name.startswith(LEGS[i]+'_')]
         floor_cost = []
@@ -241,8 +240,7 @@ def retarget(dest, source=SOURCE):
                              for g, vs in leg_meshes)
                 penalties.append((min(0.,lowest)/.001)**2)
             floor_cost.append(np.array(penalties))
-        speed = np.array([float(limits.find(f"./joint[@name='{model.joint(j).name}']/limit").get('velocity'))
-                          for j in leg.jids])
+        speed = limits[leg.qids-7]
         solved = continuous_angles(choices, nominal[leg.qids], floor_cost, speed/fps)
         poses[:,leg.qids] = solved
         np.testing.assert_allclose([leg.vector(angles) for angles in solved], actual_rods[:,i], atol=1e-8)
@@ -274,8 +272,7 @@ def retarget(dest, source=SOURCE):
     target_contact = foot_xyz[:-1, :, 2] <= threshold
     for i, name in enumerate(LEGS):
         columns = slice(3*i, 3*i+3)
-        speed_limit = [float(limits.find(f"./joint[@name='{joint}']/limit").get('velocity'))
-                       for joint in JOINTS[columns]]
+        speed_limit = limits[columns]
         stats[name].update(
             source_contact_frames=int(source_contact[:, i].sum()),
             middle_contact_frames=int(target_contact[:, i].sum()),

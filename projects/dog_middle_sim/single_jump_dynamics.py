@@ -12,7 +12,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
 from .build_model import JOINTS
-from .check_dynamics import inspect
+from .check_dynamics import inspect, supporting, speed_audit
 from .free_flight import FreeFlight
 from .hip_clearance import measure_cross_leg_gaps
 from .landing_support import Landing, POSE_SCALE, Stance
@@ -103,7 +103,7 @@ def refine(source, ballistic, directory, iterations, smoothing, swing_hip_weight
             evaluations.append(p.audit(state))
     soles = np.asarray(feet)
     np.savez_compressed(directory / 'motion.npz', qpos=poses, qvel=velocities,
-                        target_feet=soles, stance=abs(soles[:, :, 2]) <= 1e-4,
+                        target_feet=soles, stance=supporting(soles[:, :, 2]),
                         times=frames*p.dt, fps=fps, joint_names=JOINTS)
     metadata = dict(original.metadata, purpose='single_jump_dynamics_preview',
                     parent_reference=source.parent.name,
@@ -131,7 +131,7 @@ def refine(source, ballistic, directory, iterations, smoothing, swing_hip_weight
 
     stride = subdivisions
     report = dict(**compare_references(original, exported, p),
-                  original_30hz=counts(before), exported_at_original_knots=counts(rows[stride-1::stride]),
+                  speed=speed_audit(exported), original_30hz=counts(before), exported_at_original_knots=counts(rows[stride-1::stride]),
                   exported_dense=counts(rows), fps=fps,
                   dense_audit=dict(total=len(evaluations), passed=sum(r['ok'] for r in evaluations),
                                   min_mesh_mm=min(r['mesh_mm'] for r in evaluations),
@@ -153,16 +153,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--motion', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--iterations', type=int, help='默认 12；仅修正起跳时默认 100')
-    parser.add_argument('--refine-takeoff', action='store_true', help='以已导出的单跳为输入，局部优化并独立复核实际离地段')
-    parser.add_argument('--takeoff-shift-ms', type=float, default=8.0, help='最后支撑脚释放时刻相对原几何离地的调整量（毫秒）')
+    parser.add_argument('--iterations', type=int, help='默认 12；精修全周期时默认 100')
+    parser.add_argument('--refine-takeoff', action='store_true', help='以已导出的单跳为输入，搜索离地时刻并联合精修支撑、腾空和落地')
+    parser.add_argument('--takeoff-shift-ms', type=float, help='指定相对离地时刻（毫秒），默认自动搜索')
     parser.add_argument('--smoothing', type=float, default=0.7, help='周期关节序列的高斯平滑尺度（原始帧）')
     parser.add_argument('--swing-hip-weight', type=float, default=DEFAULT_SWING_HIP_WEIGHT,
                         help='非支撑腿髋侧摆角对原运动学参考的软跟踪权重（每弧度），0 关闭')
     args = parser.parse_args()
     if args.iterations is None:
         args.iterations = 100 if args.refine_takeoff else 12
-    if not np.isfinite(args.takeoff_shift_ms):
+    if args.takeoff_shift_ms is not None and not np.isfinite(args.takeoff_shift_ms):
         parser.error('--takeoff-shift-ms 必须是有限数')
     if not np.isfinite(args.swing_hip_weight) or args.swing_hip_weight < 0:
         parser.error('--swing-hip-weight 需要为有限非负数')
@@ -175,7 +175,8 @@ def main():
             from .takeoff_refinement import refine_takeoff
             result = tmp/'result'
             result.mkdir()
-            refine_takeoff(args.motion,result,args.iterations,args.takeoff_shift_ms/1000)
+            refine_takeoff(args.motion, result, args.iterations,
+                           None if args.takeoff_shift_ms is None else args.takeoff_shift_ms/1000)
             result.rename(args.output)
             return
         subprocess.run([sys.executable, '-m', 'dog_middle_sim.virtual_leg_com', '--motion',

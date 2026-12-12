@@ -118,3 +118,32 @@ def measure_cross_leg_gaps(poses, fps, reference_mm):
                 below_parent_clearance=int(np.sum(gaps < reference_mm/1000)),
                 colliding=int(np.sum(gaps < 0)),
                 worst_time_s=float(gaps.argmin()/(4*fps)) if np.isfinite(minimum) else None)
+
+
+class HipCorridor:
+    """Linearized joint-space clearance limits for the kinematic projection."""
+    def __init__(self, clearance_mm):
+        self.target = (clearance_mm + .5)/1000
+        self.model = cross_leg_model(self.target + .002)
+        self.data = mujoco.MjData(self.model)
+
+    def limits(self, poses):
+        # A closest-pair separating plane in joint coordinates. The common base
+        # cancels, so only the twelve joint coordinates participate.
+        m, d = self.model, self.data
+        gradient = np.zeros((len(poses),1,12))
+        error = np.zeros(len(poses))
+        jac = np.empty((2,3,m.nv))
+        for k, pose in enumerate(poses):
+            d.qpos[7:] = pose[7:]
+            mujoco.mj_kinematics(m,d)
+            mujoco.mj_comPos(m,d)
+            mujoco.mj_collision(m,d)
+            c = min(d.contact, key=lambda x:x.dist, default=None)
+            if c is None or c.dist >= self.target:
+                continue
+            for i,g in enumerate((c.geom1,c.geom2)):
+                mujoco.mj_jac(m,d,jac[i],None,c.pos,m.geom_bodyid[g])
+            gradient[k,0] = c.frame[:3] @ (jac[1]-jac[0])[:,6:]
+            error[k] = c.dist - self.target
+        return error, gradient

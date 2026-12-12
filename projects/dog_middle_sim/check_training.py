@@ -9,7 +9,8 @@ import mujoco
 import torch
 
 from .build_model import JOINTS
-from .config import Config, from_dict
+from .config import Config, from_dict, NJU_JUMP_TASKS
+from .tasks.jump.task import JUMP_VERSIONS, check_transfer
 from .environment import Environment
 from .optimize_jump import JumpRetarget, joint_balance
 from .reference import Motion
@@ -116,6 +117,26 @@ def main():
     torch.testing.assert_close(optimized.targets(cmd), optimized.reference_at(ticks+1)[:, 7:19],
                                atol=3e-6, rtol=1e-5)
     print('PASS：优化侧翻使用独立指纹；120 个控制相位、零相位重置及跨周期控制目标正确')
+    assert set(NJU_JUMP_TASKS) == set(JUMP_VERSIONS)
+    v5_cfg = Config.for_task('jump_cycle_v5')
+    v5_cfg.env.num_envs = 3
+    v5 = make_task(from_dict(asdict(v5_cfg)), flip_env)
+    assert v5.motion_path.parent.name == 'nju_jump_0_cycle_v5'
+    assert v5.phase_count == 50 and v5_cfg.env.height_threshold == .15
+    ticks = torch.tensor([25, 49, 50])
+    command = v5.command(torch.zeros(3, 12), ticks)
+    torch.testing.assert_close(v5.targets(command), v5.reference_at(ticks+1)[:, 7:19], atol=3e-6, rtol=1e-5)
+    for name in ('jump_dynamics_v3', 'jump_takeoff_v4'):
+        old = Config.for_task(name)
+        old.env.num_envs = 3
+        check_transfer(old, v5_cfg.task, make_task(old,flip_env).motion_id)
+        try:
+            check_transfer(old, v5_cfg.task, v5.motion_id)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('迁移接受了错误的参考轨迹指纹')
+    print('PASS：Jump v5 的跨周期参考、动作及 v3/v4 迁移指纹检查')
     jump_cfg = Config.for_task('jump_forward_b')
     jump_cfg.env.num_envs = 3
     jump = make_task(jump_cfg, flip_env)
@@ -141,7 +162,7 @@ def main():
     # Same nominal stance, but airborne feet must not contribute a wrench.
     load = np.arange(1., 13.).reshape(4, 3)
     force = JumpRetarget.contact_force_at_gap(load, np.array([.001, 5e-6, 1e-6, -1e-5]))
-    np.testing.assert_allclose(force, load * np.array([0., 0., 1., 1.])[:, None])
+    np.testing.assert_allclose(force, load * np.array([0., 0., 0., 1.])[:, None])
     report = JumpRetarget.inspect_export(jump_motion)
     assert report['max_flight_contact_force_n'] < .001
     assert report['max_detached_foot_force_n'] > 10. and not report['passed']

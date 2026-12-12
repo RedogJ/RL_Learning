@@ -10,7 +10,7 @@ from scipy.linalg import null_space, solve_triangular
 from scipy.optimize import LinearConstraint, minimize
 
 from .build_model import JOINTS, LEGS, OUTPUT
-from .check_dynamics import force_rays, minimum_load, required_force
+from .check_dynamics import force_rays, minimum_load, required_force, supporting
 from .jump_spline import JumpSpline
 from .reference import Motion
 
@@ -191,7 +191,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     np.savez_compressed(args.output/'motion.npz', qpos=poses, qvel=velocities, target_feet=soles,
                         times=np.arange(len(poses))*dt/SUBSTEPS, fps=meta['fps'], joint_names=JOINTS,
-                        stance=abs(soles[:, :, 2]) <= .0001, ballistic_com_nodes=fixed)
+                        stance=supporting(soles[:, :, 2]), ballistic_com_nodes=fixed)
     for name, obj in [('clip', meta), ('audit', report)]:
         (args.output/f'{name}.json').write_text(json.dumps(obj, indent=2, allow_nan=False)+'\n')
     print(json.dumps(report, indent=2))

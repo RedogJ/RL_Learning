@@ -157,3 +157,30 @@ bash run.sh middle optimize-jump --continuous --continuous-hard-vmc \
 bash run.sh middle reference --motion projects/dog_middle_sim/data/go2_jump_forward_b_virtual_leg/motion.npz --speed 0.5
 bash run.sh middle virtual-leg --output projects/dog_middle_sim/data/go2_jump_forward_b_virtual_leg_rebuild
 ```
+
+## Middle 单跳全周期精修
+
+`nju_jump_0_cycle_v5` 从 `nju_jump_0_hip_clearance_dynamics_v3` 生成。轨迹时长 1 s，采样率 480 Hz。保留第 481 个姿态作为下一周期起点。每个独立帧的足底力保存在 `motion.npz` 的 `support_force_xyz_N`，形状为 (480, 4, 3)，顺序为 FL、FR、RL、RR，单位 N，使用世界坐标。它是优化器求得的支撑力。
+
+从仓库根目录运行下列命令，分别播放、复核已保存的 v5。
+
+```bash
+motion=projects/dog_middle_sim/data/nju_jump_0_cycle_v5/motion.npz
+bash run.sh middle reference --motion "$motion" --speed 0.5
+bash run.sh middle check-dynamics --motion "$motion" --audit-jump
+```
+
+用下面的命令复现 v5，输出目录必须尚不存在。
+
+```bash
+bash run.sh middle single-jump-dynamics --refine-takeoff \
+  --motion projects/dog_middle_sim/data/nju_jump_0_hip_clearance_dynamics_v3/motion.npz \
+  --takeoff-shift-ms 20 --iterations 100 \
+  --output projects/dog_middle_sim/data/jump_cycle_rebuild
+```
+
+省略 `--takeoff-shift-ms` 时，会在 0、8、20、32 ms 四种偏移中搜索，按短求解代价挑选初值。各偏移按采样周期取整。正偏移候选还会将落地支撑提前约 16 ms，给制动留出时间。自动搜索和固定时序可能产生不同轨迹。时序初值允许参考足靠近地面，最终验收按实际球底与平面的几何关系重新判断支撑。
+
+精修同时调整周期内的机身位姿、关节角和四足接触力，保留周期位移和偏航变换。相邻帧关节角差必须符合模型限速。求解中惩罚接触力变化、承重足滑动和关节加速度。运动学提供腿间间隙约束，导出时按四倍采样率复查腿间碰撞。预览与精修分开保存，精修验收失败时不发布候选。
+
+`--audit-jump` 独立检查整段存档力、逐帧力分配可行性、关节角和转速、触地部位、跨腿间隙以及起跳前和落地后各 50 ms 的冲量。两窗内的动量相对误差上限为 2%，冲量除以峰值力的等效支撑时长下限为 10 ms。后者是防止单帧尖峰的工程判据。足端允许最多 0.1 mm 穿透，正间隙仅容许浮点舍入。报告中的滑移速度按竖直力加权，最大滑移速度则覆盖全部触地样本。离散验收通过后仍需独立验证正向动力学、跟踪性能及执行器裕量，`continuous_dynamics_passed` 保持为 false。

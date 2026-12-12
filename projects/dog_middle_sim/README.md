@@ -60,6 +60,24 @@ bash run.sh middle play --task jump_takeoff_v4 --checkpoint latest --show-refere
 bash run.sh middle train --task jump_takeoff_v4 --resume latest --cycles 500 --run-name jump_v4_02
 ```
 
+### Jump v5 全周期精修
+
+`jump_cycle_v5` 读取 `data/nju_jump_0_cycle_v5/{motion.npz,clip.json}`。参考周期 1 s，按 50 Hz 采样为 50 个控制相位，训练时随机起始。沿用 [Jump 奖励](tasks/jump/reward_cfg.py) 和 15 cm 高度误差终止条件。策略跟踪运动参考，存档足底力仅供动力学复核。日志与检查点单独写入 `logs/jump_cycle_v5/`。
+
+从零启动、后续续训和回放分别运行下列命令。
+
+```bash
+bash run.sh middle train --task jump_cycle_v5 --num-envs 64 --cycles 500 --run-name jump_v5_01
+bash run.sh middle train --task jump_cycle_v5 --resume latest --cycles 500 --run-name jump_v5_02
+bash run.sh middle play --task jump_cycle_v5 --checkpoint latest --show-reference --speed 0.5
+```
+
+也可以从同源的 v3 或 v4 迁移。首次迁移要用源检查点路径，保留源任务的参考文件。沿用 Actor、世界模型、两者的优化器和累计轮次，重新初始化 Critic 并重新采集 replay。服务器已有 v4 训练记录时，从仓库根目录运行下列命令，替换为实际检查点路径。
+
+```bash
+bash run.sh middle train --task jump_cycle_v5 --resume 'projects/dog_middle_sim/logs/jump_takeoff_v4/你的运行目录/latest.pt' --num-envs 64 --cycles 500 --run-name jump_v5_from_v4
+```
+
 ## 左侧空翻训练
 
 `sideflip` 使用 `data/go2_sideflip_left_layout/{motion.npz,clip.json}`。这一版参考跟踪膝关节和六对脚的相对布局，一次侧翻约 2.53 s。部署到服务器时，请同时提交这两个文件。

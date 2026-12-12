@@ -1,6 +1,7 @@
-"""给定 middle 周期运动和支撑标记，逐帧检查浮动基动力学和电机力矩可行性。"""
+"""根据 middle 周期运动的实际足端几何，逐帧检查浮动基动力学和电机力矩可行性。"""
 import argparse
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -8,11 +9,36 @@ import mujoco
 import numpy as np
 from scipy.optimize import linprog
 
-from .build_model import JOINTS, LEGS, OUTPUT
+from .build_model import JOINTS, LEGS, OUTPUT, joint_speed_limits
 from .reference import Motion
 
 
 DEFAULT = Path(__file__).resolve().parent / 'data/go2_sideflip_left_layout/motion.npz'
+
+
+# Sphere contact on the zero-margin plane. Permit numerical roundoff, never a
+# positive support gap of 0.1 mm. Excess penetration is a separate audit failure.
+MAX_PENETRATION = 1e-4
+CONTACT_GAP_TOL_M = 1e-10
+
+
+def supporting(gap):
+    return np.asarray(gap) <= CONTACT_GAP_TOL_M
+
+
+def speed_audit(motion):
+    limits = joint_speed_limits()
+    intervals = np.abs(np.diff(motion.qpos[:, 7:], axis=0)) / np.diff(motion.times)[:, None]
+    ratio = intervals / limits
+    i, j = np.unravel_index(ratio.argmax(), ratio.shape)
+    return dict(node_ratio=float(np.max(abs(motion.qvel[:, 6:]) / limits)),
+                interval_ratio=float(ratio[i, j]), interval_start=int(i), joint=JOINTS[j],
+                overspeed_intervals=int(np.count_nonzero((ratio > 1+1e-8).any(axis=1))))
+
+
+def ground_contacts(data, ground):
+    return {c.geom2 if c.geom1 == ground else c.geom1 for c in data.contact
+            if ground in (c.geom1, c.geom2) and c.dist <= 0}
 
 
 def required_force(model, data, poses, k, dt):
@@ -95,18 +121,13 @@ def flight_checks(times, com, angular_momentum, stance, gravity):
 
 def inspect(path, *, include_seam=False):
     motion = Motion(path)
-    with np.load(path, allow_pickle=False) as archive:
-        stance = archive['stance']
     dt = 1 / motion.fps
     np.testing.assert_allclose(np.diff(motion.times), dt)
-    if stance.dtype != np.bool_ or stance.shape != (len(motion.times), 4):
-        raise ValueError('参考应包含每帧四足的布尔支撑标记')
     poses = motion.qpos
     if include_seam:
         # 末帧等于下一周期的起点，延长一帧即可在同一世界系检查接缝。
         next_pose = motion.sample(motion.duration + dt)[0]
         poses = np.vstack([poses, next_pose])
-        stance = np.vstack([stance, stance[1]])
     model = mujoco.MjModel.from_xml_path(str(OUTPUT))
     data = mujoco.MjData(model)
     dofs = [model.joint(j).dofadr.item() for j in JOINTS]
@@ -127,20 +148,21 @@ def inspect(path, *, include_seam=False):
     com = []
     momentum = []
     momentum_map = np.empty((3, model.nv))
+    gaps = []
     for pose, velocity in zip(motion.qpos, motion.qvel):
         data.qpos[:] = pose
-        mujoco.mj_kinematics(model, data)
-        mujoco.mj_comPos(model, data)
+        mujoco.mj_fwdPosition(model, data)
+        gaps.append(data.geom_xpos[sites, 2] - model.geom_size[sites, 0])
         com.append(data.subtree_com[body].copy())
         mujoco.mj_angmomMat(model, data, momentum_map, body)
         momentum.append(momentum_map @ velocity)
-    segment_stance = stance[:len(motion.times)]
-    segments = flight_checks(motion.times, np.asarray(com), np.asarray(momentum), segment_stance, model.opt.gravity)
+    stance = supporting(gaps)
+    segments = flight_checks(motion.times, np.asarray(com), np.asarray(momentum), stance, model.opt.gravity)
     if include_seam:
         data.qpos[:] = next_pose
-        mujoco.mj_kinematics(model, data)
-        mujoco.mj_comPos(model, data)
+        mujoco.mj_fwdPosition(model, data)
         com.append(data.subtree_com[body].copy())
+        stance = np.vstack([stance, supporting(data.geom_xpos[sites, 2]-model.geom_size[sites, 0])])
     com_acc = np.diff(com, n=2, axis=0) / dt**2
     for k in range(1, len(stance) - 1):
         demand = required_force(model, data, poses, k, dt)
@@ -150,9 +172,6 @@ def inspect(path, *, include_seam=False):
         demand[6:] += np.where(moving, dry * np.sign(speed), 0.)
         static = np.where(moving, 0., dry)
         active = np.asarray(sites)[stance[k]]
-        gaps = data.geom_xpos[active, 2] - model.geom_size[active, 0]
-        if np.any(abs(gaps) > 1e-4):
-            raise ValueError(f'第 {k} 帧支撑脚距地面超过 0.1 mm')
         switch = np.any(stance[k-1:k+2] != stance[k])
         inner = force_rays(model, data, active, ground, False)
         load = minimum_load(inner, demand, limits, static, base_tol, all_joints)
@@ -170,7 +189,11 @@ def inspect(path, *, include_seam=False):
                 knee_lower = minimum_load(outer, demand, limits, static, base_tol, knee)
             else:
                 status = 'cone-boundary'
-        rows.append(dict(frame=k, t=motion.times[k], switch=switch, status=status, support=stance[k].sum(),
+        mujoco.mj_subtreeVel(model, data)
+        rows.append(dict(com_vz=float(data.subtree_linvel[body,2]), mass=float(model.body_mass.sum()),
+                         gravity=float(model.opt.gravity[2]), frame=k, t=motion.times[k], switch=switch, status=status, support=stance[k].sum(),
+                         nonfoot=bool(ground_contacts(data, ground).difference(sites)),
+                         penetration=bool(gaps[k].min() < -MAX_PENETRATION),
                          load=load, lower=lower, knee=knee_lower, root_force=demand[:3].copy(),
                          root_moment=demand[3:6].copy(), com_az=com_acc[k-1, 2]))
     return rows, base_tol, segments
@@ -205,8 +228,7 @@ def replay_takeoff(motion, path):
         data.ctrl[:] = control
         mujoco.mj_forward(model, data)
         mujoco.mj_subtreeVel(model, data)
-        contacts = {c.geom2 if c.geom1 == ground else c.geom1 for c in data.contact
-                    if ground in (c.geom1, c.geom2)}
+        contacts = ground_contacts(data, ground)
         touched.update(contacts)
         airborne.append(not contacts)
         gaps.append(float(np.min(data.geom_xpos[feet, 2] - model.geom_size[feet, 0])))
@@ -226,12 +248,25 @@ def replay_takeoff(motion, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--motion', type=Path, default=DEFAULT)
+    parser.add_argument('--audit-jump', action='store_true', help='独立复核单跳全周期、两端冲量及存档足力')
     parser.add_argument('--frames', action='store_true', help='打印所有内部帧及接触切换标记')
     parser.add_argument('--include-seam', action='store_true', help='额外检查相邻周期的接缝')
     parser.add_argument('--takeoff-torques', type=Path, help='在原生物理中重放局部试跳力矩')
     parser.add_argument('--motor-vmc', action='store_true', help='对连续参考独立求解逐足力分配及瞬时竖直力容量')
     args = parser.parse_args()
     motion = Motion(args.motion)
+    if args.audit_jump:
+        from .takeoff_refinement import audit_jump, violations
+
+        meta = motion.metadata
+        clearance = meta.get('parent_hip_clearance',{}).get('clearance_mm',0.)
+        result = audit_jump(motion,clearance)
+        bad = violations(result)
+        print(json.dumps(dict(result,violations=bad),indent=2,ensure_ascii=False,allow_nan=False))
+        if bad:
+            raise SystemExit(1)
+        return
+    print('关节速度复核', speed_audit(motion), file=sys.stderr)
     if args.takeoff_torques:
         print(json.dumps(replay_takeoff(motion, args.takeoff_torques), indent=2))
         return
@@ -250,6 +285,7 @@ def main():
         return
     rows, tol, segments = inspect(args.motion, include_seam=args.include_seam)
     print(f'参考 {args.motion}\n浮动基逐轴平衡容差 {tol[0]:.3f} N / {tol[3]:.3f} N·m')
+    print(f"非足端触地 {sum(r['nonfoot'] for r in rows)} 帧，足端穿透超限 {sum(r['penetration'] for r in rows)} 帧")
     for name, subset in [('支撑', [r for r in rows if r['support'] and not r['switch']]),
                          ('腾空', [r for r in rows if not r['support'] and not r['switch']]),
                          ('切换附近（单列）', [r for r in rows if r['switch']])]:

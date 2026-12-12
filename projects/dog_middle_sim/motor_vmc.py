@@ -8,8 +8,8 @@ import numpy as np
 from scipy.optimize import linprog
 
 from .build_model import LEGS
-from .check_dynamics import force_rays
-from .optimize_jump import JumpRetarget, _CONTACT_GAP_TOL_M
+from .check_dynamics import CONTACT_GAP_TOL_M, force_rays, supporting
+from .optimize_jump import JumpRetarget
 from .reference import Motion
 
 
@@ -67,10 +67,7 @@ def can_supply(response, demand, motor_cap):
 def audit(motion, samples_per_interval=4):
     if motion.com_spline is None or samples_per_interval < 1:
         raise ValueError('需要连续样条和正的区间采样数')
-    p = JumpRetarget.__new__(JumpRetarget)
-    p.motion = motion
-    p.motor_vmc = True
-    p.initialize_model()
+    p = JumpRetarget.motor_plant()
     m, d = p.model, p.data
     ground = m.geom('ground').id
     # Keep this certificate specific to the model: a torque-range value is
@@ -104,7 +101,7 @@ def audit(motion, samples_per_interval=4):
             mujoco.mj_mulM(m, d, inertial, acc)
             mujoco.mj_mulM(m, d, vertical_column, unit_z)
             demand = inertial + d.qfrc_bias - d.qfrc_passive
-            ids = np.flatnonzero(p.bottom()[:, 2] <= _CONTACT_GAP_TOL_M)
+            ids = np.flatnonzero(supporting(p.bottom()[:, 2]))
             response = force_rays(m, d, p.feet[ids], ground, outer=True)
             capacity = force_capacity(response, demand, vertical_column/p.mass, cap)
             records.append(dict(time_s=(k+u)*dt, feet=[LEGS[i] for i in ids],
@@ -130,7 +127,7 @@ def audit(motion, samples_per_interval=4):
                           demand_peak=peak, no_feasible_force_samples=len(failed),
                           worst_failed=max(failed, key=lambda r: r['demand_z_n'], default=None)))
     return dict(model='motor_jacobian', mass_kg=p.mass, weight_n=p.weight, model_motor_limit_nm=p.limits.tolist(),
-                contact_gap_tolerance_m=_CONTACT_GAP_TOL_M, friction_cone='outer_16_ray',
+                contact_gap_tolerance_m=CONTACT_GAP_TOL_M, friction_cone='outer_16_ray',
                 joint_dry_friction='favorable_box_outer_bound',
                 base_tolerance=BASE_TOL.tolist(), samples_per_interval=samples_per_interval,
                 support_samples=len(records), no_feasible_force_samples=sum(not r['feasible'] for r in records),

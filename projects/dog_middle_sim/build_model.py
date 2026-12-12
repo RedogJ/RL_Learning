@@ -19,6 +19,15 @@ JOINTS = tuple(f"{leg}_{suffix}" for leg in LEGS
 FOOT_RADIUS = 0.02
 
 
+def joint_speed_limits():
+    urdf = ET.parse(SOURCE).getroot()
+    speed = np.array([float(urdf.find(f"./joint[@name='{name}']/limit").get('velocity'))
+                      for name in JOINTS])
+    if not np.all(np.isfinite(speed) & (speed > 0)):
+        raise ValueError('无效的关节转速上限')
+    return speed
+
+
 def fmt(values):
     return " ".join(f"{float(v):.12g}" for v in np.asarray(values).ravel())
 

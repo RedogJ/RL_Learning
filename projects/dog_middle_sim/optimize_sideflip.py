@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import json
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -13,8 +12,8 @@ from scipy.optimize import least_squares
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import ConvexHull
 
-from .build_model import JOINTS, LEGS, OUTPUT, SOURCE as MIDDLE_URDF
-from .check_dynamics import DEFAULT, inspect, required_force
+from .build_model import JOINTS, LEGS, OUTPUT, joint_speed_limits
+from .check_dynamics import DEFAULT, inspect, required_force, supporting
 from .config import EnvCfg
 from .reference import Motion
 from .retarget import rotation, quaternion
@@ -86,8 +85,7 @@ class Sideflip:
         self.sites = [m.site(f'{leg}_sole').id for leg in LEGS]
         self.limits = m.actuator_ctrlrange[:, 1]
         if self.hip_seed:
-            urdf = ET.parse(MIDDLE_URDF)
-            self.vmax = np.array([float(urdf.find(f"./joint[@name='{j}']/limit").get('velocity')) for j in JOINTS])
+            self.vmax = joint_speed_limits()
         else:
             self.vmax = np.asarray(motion.metadata['urdf_velocity_limits_rad_s'])
         self.mu = np.maximum(m.geom_friction[self.feet, 0], m.geom('ground').friction[0])
@@ -115,6 +113,7 @@ class Sideflip:
                 p_base[:, 2] = 0.0
                 for k in range(s, min(e, len(self.planted))):
                     self.planted[k] = p_base
+        self.planted[:,:,2] = -.000035
         self.ranges = (np.r_[np.full(3, .08), np.full(3, .5), np.full(12, .6)]
                        if self.periodic_jump else np.r_[np.full(3, .06), np.full(3, .4), np.full(12, .35)])
         self.offset = np.r_[0, np.cumsum([18+3*s.sum() for s in self.stance[1:-1]])]
@@ -343,7 +342,7 @@ class Sideflip:
         post[3:7] = quaternion(turn*rotation(post[3:7]))
         padded = np.vstack([pre, poses, post])
         vel = np.empty((len(poses), m.nv))
-        actual, low, ground = [], [], []
+        actual, low, ground, contacts = [], [], [], []
         for k, q in enumerate(poses):
             mujoco.mj_differentiatePos(m, vel[k], 2*self.dt, padded[k], padded[k+2])
             d.qpos[:] = q
@@ -351,6 +350,7 @@ class Sideflip:
             actual.append(d.site_xpos[self.sites].copy())
             h = dict(zip(self.meshes, self.mesh_heights()))
             bottom = self.bottom()[:, 2]
+            contacts.append(supporting(bottom))
             low.append(np.minimum(bottom, [h[m.geom(f'{leg}_LOW_collision').id] for leg in LEGS]))
             ground.append(min(bottom.min(), min(h.values())))
         def interp(values):
@@ -370,7 +370,7 @@ class Sideflip:
         times = np.arange(len(poses))*self.dt
         np.savez_compressed(dest/'motion.npz', qpos=poses, qvel=vel, joint_names=np.array(JOINTS),
                             times=times, fps=1/self.dt, target_feet=targets, actual_feet=actual,
-                            foot_ground_height=low, stance=self.output_stance, relative_feet_body=rel,
+                            foot_ground_height=low, stance=contacts, relative_feet_body=rel,
                             phase_height=phase_height, root_reference=self.output_seed[:, :7])
         meta = {k:v for k,v in motion.metadata.items() if k not in ('before','after','solver_iterations')}
         meta.update(frames=len(times), fps=1/self.dt, duration_seconds=times[-1], seed_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),

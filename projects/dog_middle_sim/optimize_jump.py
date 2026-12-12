@@ -2,7 +2,6 @@
 import hashlib
 import json
 import multiprocessing
-import xml.etree.ElementTree as ET
 
 import mujoco
 import numpy as np
@@ -11,8 +10,9 @@ from scipy.interpolate import PchipInterpolator
 from scipy.optimize import linprog
 from scipy.sparse.linalg import spsolve
 
-from .build_model import JOINTS, LEGS, OUTPUT, SOURCE
+from .build_model import JOINTS, LEGS, OUTPUT, joint_speed_limits
 from .reference import Motion, rotation
+from .check_dynamics import CONTACT_GAP_TOL_M, supporting
 from .jump_spline import JumpSpline
 from .vertical_vmc import SplineVerticalPlan, VerticalLimits, inspect_spline_vertical
 
@@ -232,6 +232,14 @@ class JumpRetarget:
         self.spline_factor = linalg.lu_factor(self.spline_constraints[:, self.dependent_coordinates].toarray())
 
 
+    @classmethod
+    def motor_plant(cls):
+        """Shared torque-limited model for collocation and independent audits."""
+        plant = cls.__new__(cls)
+        plant.motor_vmc = True
+        plant.initialize_model()
+        return plant
+
     def initialize_model(self):
         self.model = model = mujoco.MjModel.from_xml_path(str(OUTPUT))
         model.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_CONTACT.value
@@ -249,9 +257,7 @@ class JumpRetarget:
                     or not np.array_equal(model.actuator_ctrlrange, np.column_stack((-caps, caps)))):
                 raise ValueError('middle 电机与固定力矩范围不匹配（髋 ±12、膝 ±2.5 N·m）')
             self.limits = caps
-            urdf = ET.parse(SOURCE).getroot()
-            self.speed = np.array([float(urdf.find(f"./joint[@name='{name}']/limit").get('velocity'))
-                                   for name in JOINTS])
+            self.speed = joint_speed_limits()
         else:
             self.speed = np.asarray(self.motion.metadata['urdf_velocity_limits_rad_s'])
         if self.speed.shape != (len(JOINTS),) or not np.all(np.isfinite(self.speed) & (self.speed > 0)):
@@ -348,7 +354,7 @@ class JumpRetarget:
 
     @staticmethod
     def contact_force_at_gap(force, gap):
-        return np.where((gap <= _CONTACT_GAP_TOL_M)[:, None], force, 0.)
+        return np.where(supporting(gap)[:, None], force, 0.)
 
     def node(self, q, qd, qdd, force, anchor, contact_slack, need_contact=False,
              motor_torque=None):
@@ -902,7 +908,7 @@ class JumpRetarget:
                                                  for g, v in self.meshes))
                 minimum_clearance = min(minimum_clearance, float(feet[:, 2].min()), minimum_nonfoot_clearance)
                 force = (1-u)*f[k]+u*f[k+1]
-                detached = feet[:, 2] > _CONTACT_GAP_TOL_M
+                detached = ~supporting(feet[:, 2])
                 invalid = np.where(detached, np.linalg.norm(force, axis=1), 0.)
                 i = int(invalid.argmax())
                 if invalid[i] > peak_detached_force:
@@ -1008,7 +1014,7 @@ class JumpRetarget:
                       max_loaded_foot_gap_m=peak_loaded_gap, min_clearance_m=minimum_clearance,
                       max_detached_foot_force_n=peak_detached_force,
                       worst_detached_foot=worst_detached_foot,
-                      detached_foot_gap_tolerance_m=_CONTACT_GAP_TOL_M,
+                      detached_foot_gap_tolerance_m=CONTACT_GAP_TOL_M,
                       detached_foot_force_tolerance_n=_CONTACT_FORCE_TOL_N,
                       min_contact_force_z_n=f[:, :, 2].min(),
                       max_friction_excess_n=peak_friction, max_force_z_n=foot_z.max(),
@@ -1060,7 +1066,7 @@ class JumpRetarget:
     def inspect_contact_events(self, foot_gap, subdivisions):
         """Independently compare scheduled events to sphere bottoms in the exported spline."""
         steps = np.asarray(foot_gap).min(axis=1)
-        touching = steps <= _CONTACT_GAP_TOL_M
+        touching = supporting(steps)
         fine_dt = self.dt/subdivisions
         # Require another contact sample on the stance side, rather than
         # accepting an isolated zero at a declared takeoff/landing knot.
@@ -1161,7 +1167,7 @@ class JumpRetarget:
             self.data.qpos[:] = pose
             mujoco.mj_kinematics(self.model, self.data)
             actual.append(self.data.site_xpos[sites].copy())
-            touching.append(self.bottom()[:, 2] <= _CONTACT_GAP_TOL_M)
+            touching.append(supporting(self.bottom()[:, 2]))
         poses, actual = np.asarray(poses), np.asarray(actual)
         support = self.interval_support | np.roll(self.interval_support, 1)
         stance = np.repeat(np.r_[support, support[0]][:, None], 4, axis=1)

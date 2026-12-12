@@ -6,8 +6,8 @@ import numpy as np
 from scipy.optimize import brentq
 
 from .reference import Motion
-from .virtual_leg import BASE, B, GO, JOINTS, LEGS, OUTPUT, MIDDLE_URDF, Leg, rotate_about
-import xml.etree.ElementTree as ET
+from .build_model import JOINTS, LEGS, OUTPUT, joint_speed_limits
+from .virtual_leg import BASE, B, GO, Leg, rotate_about
 
 
 def layout_bases(hips):
@@ -144,8 +144,7 @@ def retarget_with_hips(dest, baseline=BASE/'go2_jump_forward_b_virtual_leg/motio
         mujoco.mj_differentiatePos(middle,vel[i],dt,poses[i],poses[i+1])
     vel[-1] = vel[0]
     vel[-1,:3] = motion.delta_R.apply(vel[0,:3])
-    xml = ET.parse(MIDDLE_URDF)
-    limits = [float(xml.find(f"./joint[@name='{name}']/limit").get('velocity')) for name in JOINTS]
+    limits = joint_speed_limits()
     speed_ratio = np.max(abs(vel[:-1,6:])/limits)
     if speed_ratio > 1+1e-8:
         raise ValueError(f'关节速度峰值为上限的 {speed_ratio:.3f} 倍')

@@ -1,4 +1,4 @@
-"""Refit the support-to-flight transition of an exported single jump on its native time grid."""
+"""Dense periodic single-jump fit. Release is a discrete variable on the motion grid."""
 from collections import Counter
 import hashlib
 import json
@@ -6,14 +6,12 @@ import json
 import mujoco as mj
 import numpy as np
 from scipy import sparse
-from scipy.optimize import linprog
 from scipy.sparse.linalg import spsolve
 from scipy.spatial.transform import Rotation
 
 from .build_model import JOINTS
-from .check_dynamics import force_rays, inspect
-from .hip_clearance import measure_cross_leg_gaps
-from .landing_support import angular_map
+from .check_dynamics import inspect, required_force, speed_audit, supporting
+from .hip_clearance import HipCorridor, measure_cross_leg_gaps
 from .optimize_jump import JumpRetarget
 from .reference import Motion
 
@@ -26,298 +24,497 @@ def main_flight(airborne, times, anchor):
     raise ValueError('参考腾空段中点没有连续的几何离地段')
 
 
-def contact_window(motion):
-    phase = motion.metadata['flight_interval_seconds']
-    return main_flight(np.min(motion.targets[:, :, 2], axis=1) > 1e-4,
-                       motion.times, np.mean(phase))
+def blocks(values):
+    """Sparse block diagonal without constructing hundreds of sparse submatrices."""
+    n, m, k = values.shape
+    return sparse.bsr_matrix((values, np.arange(n), np.arange(n+1)),
+                             shape=(n*m, n*k)).tocsr()
 
 
-class TakeoffFit:
-    """Fit dense pose corrections and per-foot friction-cone coefficients together."""
+def skew(v):
+    x, y, z = v.T
+    zero = np.zeros(len(v))
+    return np.stack([zero,-z,y,z,zero,-x,-y,x,zero], axis=1).reshape(-1,3,3)
 
-    def __init__(self, motion, shift_seconds):
+
+def difference(poses, turn, translation, dt, jacobian):
+    """Periodic forward difference in the current body's tangent space."""
+    nxt = np.roll(poses, -1, axis=0)
+    nxt[-1,:3] = turn.apply(poses[0,:3]) + translation
+    orientations = Rotation.from_quat(np.roll(poses[:,3:7], -1, axis=1))
+    other = Rotation.from_quat(np.roll(nxt[:,3:7], -1, axis=1))
+    other[-1] = turn * orientations[0]
+    rot = (orientations.inv()*other).as_rotvec()
+    delta = np.column_stack([nxt[:,:3]-poses[:,:3], rot, nxt[:,7:]-poses[:,7:]])
+    prev = np.roll(delta, 1, axis=0)
+    prev[0,:3] = turn.inv().apply(prev[0,:3])
+    v, a = (delta+prev)/(2*dt), (delta-prev)/dt**2
+    if not jacobian:
+        return v, a, None, None
+    # Jacobians of log(R_t^-1 R_{t+1}) for right-multiplied tangent increments.
+    n = len(poses)
+    identity = np.tile(np.eye(18), (n,1,1))
+    right, left = identity.copy(), -identity.copy()
+    right[-1,:3,:3] = turn.as_matrix()
+    cross = skew(rot)
+    theta = np.maximum(np.linalg.norm(rot, axis=1), 1e-5)
+    c = (1 - .5*theta/np.tan(.5*theta))/theta**2
+    correction = (cross @ cross)*c[:,None,None]
+    right[:,3:6,3:6] += .5*cross + correction
+    left[:,3:6,3:6] += .5*cross - correction
+    shift = np.roll(np.arange(n*18), -18)
+    forward = blocks(left) + blocks(right)[:,np.argsort(shift)]
+    identity[0,:3,:3] = turn.inv().as_matrix()
+    backward = blocks(identity) @ forward[np.argsort(shift)]
+    return v, a, (forward+backward)/(2*dt), (forward-backward)/dt**2
+
+
+def increment(q, dx):
+    result = q.copy()
+    result[:,:3] += dx[:,:3]
+    rot = Rotation.from_quat(np.roll(q[:,3:7], -1, axis=1))
+    result[:,3:7] = np.roll((rot*Rotation.from_rotvec(dx[:,3:6])).as_quat(),1,axis=1)
+    result[:,7:] += dx[:,6:]
+    return result
+
+
+class JumpFit:
+    def __init__(self, motion):
         self.motion = motion
-        plant = JumpRetarget.__new__(JumpRetarget)
-        plant.motor_vmc = True
-        plant.initialize_model()
-        self.plant = plant
-        self.model, self.data = plant.model, plant.data
+        self.plant = plant = JumpRetarget.motor_plant()
+        # Only M*a + bias - passive. Unilateral ground forces are explicit variables.
+        plant.model.opt.disableflags |= mj.mjtDisableBit.mjDSBL_CONSTRAINT.value
         self.dt = 1 / motion.fps
-        first_air, last_air = contact_window(motion)
-        self.release = first_air + round(shift_seconds * motion.fps)
-        self.start = first_air - round(.198 * motion.fps)
-        self.end = first_air + round(.117 * motion.fps)
-        if not 1 <= self.start < self.release < self.end < last_air < len(motion.times)-1:
-            raise ValueError('参考需要包含完整的蹬地段和足够长的主腾空段')
         np.testing.assert_allclose(np.diff(motion.times), self.dt)
-        angles = Rotation.from_quat(np.roll(motion.qpos[:, 3:7], -1, axis=1)).as_euler('xyz')
-        nodes = np.column_stack((motion.qpos[:, :3], np.unwrap(angles, axis=0), motion.qpos[:, 7:]))
-        left, right = self.start, self.end
-        self.pose = nodes[left:right+1]
-        self.velocity = (nodes[left+1:right+2] - nodes[left-1:right]) / (2*self.dt)
-        self.acceleration = (nodes[left+1:right+2] + nodes[left-1:right] - 2*self.pose) / self.dt**2
+        self.n = len(motion.times)-1
+        self.seed = motion.qpos[:-1]
+        self.turn, self.translation = motion.delta_R, motion.delta_translation
+        np.testing.assert_allclose(motion.qpos[0,7:], motion.qpos[-1,7:], atol=1e-7)
+        self.gaps = motion.targets[:-1,:,2]
+        # Infer a schedule from proximity, then impose signed contact geometry in the solve.
+        self.anchor = np.mean(motion.metadata['flight_interval_seconds'])
+        self.first, self.last = main_flight(self.gaps.min(axis=1) > .0001, motion.times, self.anchor)
+        if not 1 < self.first < self.last < self.n-2:
+            raise ValueError('需要一个完整的腾空段及两侧支撑')
+        if not self.within_speed(self.seed):
+            raise ValueError('输入预览已经超速，请从原始运动学轨迹重新生成单跳预览')
+        self.seed_v, _, _, _ = self.states(self.seed,False)
+        self.torque_cap = plant.limits - plant.model.dof_frictionloss[6:] - .035
+        self.clearance = motion.metadata.get('parent_hip_clearance',{}).get('clearance_mm',0.)
+        self.corridor = HipCorridor(self.clearance)
+        self.joint_rows = np.arange(self.n*18).reshape(-1,18)[:,6:].ravel()
 
-        # Two unchanged poses on either end preserve the finite-difference seam to the parent.
-        count = len(self.pose) - 4
-        basis = np.zeros((len(self.pose) + 2, count))
-        basis[3:-3] = np.eye(count)
-        self.maps = (basis[1:-1], (basis[2:] - basis[:-2]) / (2*self.dt),
-                     (basis[2:] + basis[:-2] - 2*basis[1:-1]) / self.dt**2)
-        self.scale = np.repeat([.02, .09, .16], [3, 3, 12])
-        self.npose = 18*count
-        self.support = []
-        gaps = motion.targets[:, :, 2]
-        for frame in range(left+1, right):
-            legs = np.flatnonzero(gaps[frame] <= .00011)
-            if self.release-round(.069*motion.fps) <= frame < self.release:
-                legs = np.flatnonzero(gaps[frame] <= gaps[frame].min()+.018)
-            if frame >= self.release:
-                legs = np.empty(0, dtype=int)
-            self.support.append(legs)
-        self.force_sizes = [4*len(legs) for legs in self.support]
-        self.nforce = sum(self.force_sizes)
-        self.rays = np.array([[1., 0., 1.], [0., 1., 1.], [-1., 0., 1.], [0., -1., 1.]])
-        self.rays = self.rays[None, :, :] * np.column_stack((plant.mu, plant.mu, np.ones(4)))[:, None, :]
-        pose_scale = np.r_[np.full(3,.025), np.full(3,.10), np.tile([.035,.13,.13],4)]
-        velocity_scale = np.repeat([1., 3., 4.], [3, 3, 12])
-        acceleration_scale = np.repeat([20., 150., 450.], [3, 3, 12])
-        reg = [sparse.kron(sparse.eye(count), sparse.diags(self.scale/pose_scale))]
-        for basis, scale in zip(self.maps[1:], [velocity_scale, acceleration_scale]):
-            reg.append(sparse.kron(sparse.csr_matrix(basis), sparse.diags(self.scale/scale)))
-        self.regularizer = sparse.block_diag((sparse.vstack(reg), .005*sparse.eye(self.nforce)), format='csr')
+    def within_speed(self, q):
+        joints = q[:,7:]
+        return np.all(abs(np.roll(joints,-1,axis=0)-joints) <= self.dt*self.plant.speed)
 
-    def features(self, x, v, a, legs, force):
-        m, d, plant = self.model, self.data, self.plant
-        d.qpos[:3], d.qpos[7:] = x[:3], x[6:]
-        d.qpos[3:7] = np.roll(Rotation.from_euler('xyz', x[3:6]).as_quat(), 1)
-        axes, bias = angular_map(x[3:6], v[3:6])
-        d.qvel[:] = v
-        d.qvel[3:6] = axes @ v[3:6]
-        acc = a.copy()
-        acc[3:6] = axes @ a[3:6] + bias
-        mj.mj_forward(m, d)
-        gaps = d.geom_xpos[plant.feet, 2] - plant.radii
-        torque = np.empty(m.nv)
-        mj.mj_mulM(m, d, torque, acc)
-        torque += d.qfrc_bias - d.qfrc_passive + m.dof_frictionloss*np.tanh(d.qvel/.002)
-        jac = np.empty((len(legs), 3, m.nv))
-        for i, leg in enumerate(legs):
-            geom = plant.feet[leg]
-            point = d.geom_xpos[geom].copy()
-            point[2] = gaps[leg]
-            mj.mj_jac(m, d, jac[i], None, point, m.geom_bodyid[geom])
-        response = np.einsum('lcd,lrc->dlr', jac, self.rays[legs]).reshape(m.nv, -1)
-        torque -= response @ force
-        return np.r_[torque, gaps, (jac @ d.qvel)[:, :2].ravel(), x[6:], v[6:]], response
+    def states(self, q, jacobian):
+        return difference(q, self.turn, self.translation, self.dt, jacobian)
 
-    def bounds(self, legs):
-        caps = self.plant.limits - .09
-        speed = .975*self.plant.speed
-        zeros = np.zeros(2*len(legs))
-        lo = np.r_[np.zeros(6), -caps, np.full(4,.00015), zeros, self.plant.bounds[:,0]+.0002, -speed]
-        hi = np.r_[np.zeros(6), caps, np.full(4,np.inf), zeros, self.plant.bounds[:,1]-.0002, speed]
-        # Slight penetration keeps the selected rigid contacts inside the 0.1 mm audit tolerance.
-        lo[18+legs] = hi[18+legs] = -.000045
-        scale = np.r_[np.repeat([.025,.006,.015,.000004], [3,3,12,4]),
-                      np.full(2*len(legs),.025), np.full(12,.001), np.full(12,.025)]
-        return lo, hi, scale
+    def schedule(self, release, advance=0):
+        # Bridge brief holes inside support. The closest feet keep pushing until
+        # release. Impact uses its own incoming contact set, independent of release.
+        h = self.gaps
+        stance = h <= .001
+        landing = self.last + 1 - advance
+        if not 2 <= release < landing-2:
+            raise ValueError('离地时刻超出有效区间')
+        edge = min(self.first,release)
+        legs = h[edge-1] < h[edge-1].min()+.018
+        stance[edge-1:release] = legs
+        stance[release:landing] = False
+        stance[landing:self.last+2] = stance[self.last+1]
+        self.stance = stance
+        self.release = release
+        self.landing = landing
+        self.force_ids = np.flatnonzero(np.repeat(stance.ravel(),3))
+        frame = self.force_ids//12
+        # Contact force tapers to zero at lift-off. Landing is allowed a faster
+        # impact transient, with a separate continuous-time slew regularizer.
+        self.force_scale = self.plant.weight*np.clip((release-frame)/(.012/self.dt),.06,1.5)
+        self.force_scale[frame>=landing] = self.plant.weight*1.5
+        self.nq, self.nf = self.n*18, len(self.force_ids)
+        self.identity = sparse.eye(self.nq+self.nf,format='csr')
+        self.pose_map = self.identity[:self.nq]
+        self.force_map = sparse.eye(self.n*12,format='csr')[:,self.force_ids] @ self.identity[self.nq:]
+        # Per-foot xyz derivative includes unloading, impact and zero forces in flight.
+        seam = sparse.eye(self.n*12,format='lil')
+        for i in range(0,12,3):
+            seam[i:i+3,i:i+3] = self.turn.inv().as_matrix()
+        self.force_diff = self.force_map - seam.tocsr() @ self.force_map[np.roll(np.arange(self.n*12),12)]
 
-    def residual(self, z, jacobian=False):
-        coefficients = z[:self.npose].reshape(-1,18)
-        states = [ref + (mapping @ coefficients)*self.scale for ref, mapping in
-                  zip((self.pose,self.velocity,self.acceleration), self.maps)]
-        cursor = self.npose
-        residuals, pose_blocks, force_blocks = [], [], []
-        for j, (legs, size) in enumerate(zip(self.support,self.force_sizes), 1):
-            force = z[cursor:cursor+size]
-            cursor += size
-            x, v, a = (state[j] for state in states)
-            value, response = self.features(x,v,a,legs,force)
-            lo, hi, scale = self.bounds(legs)
-            residuals.append((value - np.clip(value, lo, hi))/scale)
-            if not jacobian:
-                continue
-            # At this node only the adjacent pose corrections affect the residual.
-            active = np.flatnonzero(np.any([mapping[j] for mapping in self.maps], axis=0))
-            block = np.zeros((len(value), len(active), 18))
-            for mapping, component, eps in zip(self.maps, (x,v,a), (1e-6,5e-5,.05)):
-                deriv = np.empty((len(value),18))
-                for k in range(18):
-                    old = component[k]
-                    component[k] = old + eps
-                    deriv[:,k] = (self.features(x,v,a,legs,force)[0]-value)/eps
-                    component[k] = old
-                block += np.einsum('i,jk->jik', mapping[j,active], deriv*self.scale)
-            weight = ((lo==hi) | (value<lo) | (value>hi))/scale
-            local = sparse.coo_matrix(block.reshape(len(value),-1)*weight[:,None])
-            columns = 18*active[local.col//18] + local.col%18
-            pose_blocks.append(sparse.csr_matrix((local.data,(local.row,columns)),
-                                                  shape=(len(value),self.npose)))
-            direct = np.zeros((len(value),size))
-            direct[:18] = -response
-            force_blocks.append(sparse.csr_matrix(direct*weight[:,None]))
-        forces = z[self.npose:]
-        residuals.extend((np.minimum(forces,0.)/.012, self.regularizer @ z))
-        residual = np.concatenate(residuals)
-        if not jacobian:
-            return residual
-        physics = sparse.hstack((sparse.vstack(pose_blocks),sparse.block_diag(force_blocks)))
-        unilateral = sparse.hstack((sparse.csr_matrix((self.nforce,self.npose)),
-                                    sparse.diags((forces<=0.)/.012)))
-        return residual, sparse.vstack((physics,unilateral,self.regularizer),format='csr')
+    def physics(self, q, v, a, jacobian, forces):
+        p = self.plant
+        m, d = p.model, p.data
+        n = self.n
+        tau, feet = np.empty_like(v), np.empty((n,4))
+        jac = np.empty((n,12,18))
+        mesh = np.empty(n)
+        normal = np.zeros((n,1,18))
+        if jacobian:
+            dq, dv, da = [np.empty((n,18,18)) for _ in range(3)]
+            slip_q = np.zeros_like(jac)
+            tangent = np.eye(18)
+            shifted = np.empty((3,18))
+        for k in range(n):
+            d.qpos[:], d.qvel[:], d.qacc[:] = q[k], v[k], a[k]
+            mj.mj_inverse(m,d)
+            tau[k] = d.qfrc_inverse
+            points = p.bottom()
+            feet[k] = points[:,2]
+            for i,g in enumerate(p.feet):
+                mj.mj_jac(m,d,jac[k,3*i:3*i+3],None,points[i],m.geom_bodyid[g])
+            # A bounding sphere culls distant meshes before exact vertex-plane checks.
+            mesh[k] = .01
+            for gid, vertices in p.meshes:
+                if d.geom_xpos[gid,2]-m.geom_rbound[gid] >= mesh[k]:
+                    continue
+                rotation = d.geom_xmat[gid].reshape(3,3)
+                z = vertices @ rotation[2]
+                j = z.argmin()
+                height = d.geom_xpos[gid,2]+z[j]
+                if height < mesh[k]:
+                    mesh[k] = height
+                    if jacobian:
+                        point = d.geom_xpos[gid]+rotation @ vertices[j]
+                        mj.mj_jac(m,d,p.jac,None,point,m.geom_bodyid[gid])
+                        normal[k] = p.jac[2]
+            if jacobian:
+                mj.mjd_inverseFD(m,d,1e-6,False,dq[k],dv[k],da[k],None,None,None,None)
+                # Differentiate J(q)^T F as well as J(q) v. At release the
+                # ground reaction can exceed the weight several times over.
+                for i in np.flatnonzero(self.stance[k]):
+                    sl = slice(3*i,3*i+3)
+                    g = p.feet[i]
+                    for j in (3,4,5,6+3*i,7+3*i,8+3*i):
+                        d.qpos[:] = q[k]
+                        mj.mj_integratePos(m,d.qpos,tangent[j],1e-6)
+                        mj.mj_kinematics(m,d)
+                        mj.mj_comPos(m,d)
+                        body = m.geom_bodyid[g]
+                        point = d.xpos[body]+d.xmat[body].reshape(3,3)@m.geom_pos[g]
+                        point[2] -= p.radii[i]
+                        mj.mj_jac(m,d,shifted,None,point,body)
+                        deriv = (shifted-jac[k,sl])/1e-6
+                        dq[k,j] -= forces[k,sl]@deriv
+                        slip_q[k,sl,j] = deriv@v[k]
+        derivatives = (blocks(dq.transpose(0,2,1)),blocks(dv.transpose(0,2,1)),
+                       blocks(da.transpose(0,2,1)),blocks(jac),blocks(normal),blocks(slip_q)) if jacobian else None
+        return tau, feet, jac, mesh, derivatives
 
-    def solve(self, iterations):
-        forces = [np.full(size,self.plant.weight/size) for size in self.force_sizes if size]
-        z = np.r_[np.zeros(self.npose), np.concatenate(forces)]
-        damping = 10.
+    def residual(self, q, f, tight, jacobian=False):
+        p = self.plant
+        v,a,V,A = self.states(q,jacobian)
+        forces = np.zeros((self.n,12))
+        forces.ravel()[self.force_ids] = f
+        tau, gap, foot_jac, mesh, derivatives = self.physics(q,v,a,jacobian,forces)
+        tau -= np.einsum('nij,ni->nj',foot_jac,forces)
+        values, matrices = [], []
+        def add(error, scale, matrix=None):
+            error = np.asarray(error)
+            weight = np.broadcast_to(1/np.asarray(scale), error.shape).ravel()
+            values.append(error.ravel()*weight)
+            if jacobian:
+                matrices.append(sparse.diags(weight) @ matrix)
+
+        if jacobian:
+            Q,F = self.pose_map,self.force_map
+            V,A = V@Q, A@Q
+            Dq,Dv,Da,J,N,S = derivatives
+            T = Dq@Q + Dv@V + Da@A - J.T@F
+            foot_v = (J@V+S@Q)[self.force_ids]
+        cap = np.r_[np.zeros(6),self.torque_cap]
+        # Smooth one-sided residuals keep the active set stable near torque
+        # and friction boundaries. The exported result still faces exact checks.
+        over = np.abs(tau)-cap
+        root = np.hypot(over, np.sqrt(tight)*.05)
+        error = np.sign(tau)*.5*(over+root)
+        slope = .5*(1+over/root)
+        error[:,:6],slope[:,:6] = tau[:,:6],1.
+
+        add(error, np.r_[[.035]*3,[.006]*3,[.009]*12]*tight,
+            sparse.diags(slope.ravel())@T if jacobian else None)
+        # No positive clearance can carry a reaction. Swing feet stay above the plane.
+        floor = np.where(self.stance,-.000045,.00008)
+        contact = self.stance | (gap<floor)
+        add(np.where(contact,gap-floor,0.),.000006*tight,
+            sparse.diags(contact.ravel().astype(float)) @ J[2::3] @ Q if jacobian else None)
+        distance = mesh-.0004
+        root = np.hypot(distance,.00016*np.sqrt(tight))
+        add(.5*(distance-root),.00002*tight,
+            sparse.diags(.5*(1-distance/root))@N@Q if jacobian else None)
+        speed = np.einsum('nij,nj->ni',foot_jac,v).ravel()[self.force_ids]
+        # Prioritize slip where the foot actually carries load. Keep a weak
+        # geometric velocity cost even at zero load.
+        force = f.reshape(-1,3)
+        speed = speed.reshape(-1,3)
+        load = force[:,2]/p.weight
+        factor = np.sqrt(.03+load**2)
+        if jacobian:
+            Dload = self.identity[self.nq+2::3]/p.weight
+            Ds = sparse.diags(np.repeat(factor,3))@foot_v + blocks(
+                (speed*(load/factor)[:,None])[:,:,None])@Dload
+        add(speed*factor[:,None], .024*np.sqrt(max(1.,tight)),
+            Ds if jacobian else None)
+        add(speed,np.array([.2,.2,.045])*np.sqrt(max(1.,tight)),foot_v if jacobian else None)
+
+        # The inscribed friction pyramid stays differentiable even at zero load.
+        angles = (np.arange(8)+.5)*np.pi/4
+        mu = np.broadcast_to(p.mu,self.stance.shape)[self.stance]
+        normals = np.empty((len(mu),8,3))
+        normals[:,:,:2] = np.column_stack((np.cos(angles),np.sin(angles)))
+        normals[:,:,2] = -mu[:,None]*np.cos(np.pi/8)
+        cone = np.einsum("ijk,ik->ij",normals,force)
+        root = np.hypot(cone,.08*np.sqrt(tight))
+        add(.5*(cone+root),.024*tight,
+            blocks(normals*(.5*(1+cone/root))[:,:,None])@self.identity[self.nq:] if jacobian else None)
+        add(f,self.force_scale,self.identity[self.nq:] if jacobian else None)
+        add(self.force_diff[:,self.nq:]@f, p.weight*self.dt/.040, self.force_diff)
+
+        clearance, normals = self.corridor.limits(q)
+        add(clearance,.00003*tight,blocks(normals)@Q[self.joint_rows] if jacobian else None)
+        bounds = p.bounds
+        joint = q[:,7:]
+        lo,hi = bounds[:,0]+.0005,bounds[:,1]-.0005
+        def box(value,lo,hi,width,scale,matrix):
+            x = value - .5*(lo+hi)
+            over = abs(x) - .5*(hi-lo)
+            root = np.hypot(over,width*np.sqrt(tight))
+            slope = .5*(1+over/root)
+            add(np.sign(x)*.5*(over+root),scale*tight,
+                sparse.diags(slope.ravel())@matrix if jacobian else None)
+        box(joint,lo,hi,.0004,.00001,Q[self.joint_rows] if jacobian else None)
+        delta = np.roll(joint,-1,axis=0)-joint
+        limit = .96*p.speed*self.dt
+        box(delta,-limit,limit,.25*self.dt,.025*self.dt,
+            Q[np.roll(self.joint_rows,-12)]-Q[self.joint_rows] if jacobian else None)
+        pose_error = np.column_stack((q[:,:3]-self.seed[:,:3],
+                       (Rotation.from_quat(np.roll(self.seed[:,3:7],-1,axis=1)).inv()*
+                        Rotation.from_quat(np.roll(q[:,3:7],-1,axis=1))).as_rotvec(),joint-self.seed[:,7:]))
+        add(pose_error,np.r_[[.02]*3,[.08]*3,np.tile([.035,.12,.12],4)],self.pose_map)
+        add(v-self.seed_v,np.repeat([1.,3.,5.],[3,3,12]),V)
+        add(a,np.repeat([30.,180.,500.],[3,3,12]),A)
+        residual = np.concatenate(values)
+        if jacobian:
+            return residual,sparse.vstack(matrices,format='csr')
+        return residual
+
+    def solve(self, iterations, initial=None, probe=False):
+        p = self.plant
+        q = self.seed.copy() if initial is None else initial[0]
+        f = np.zeros(self.nf) if initial is None else initial[1]
+        if initial is None:
+            f[2::3] = np.repeat(p.weight/self.stance.sum(axis=1).clip(1),self.stance.sum(axis=1))
+        damping = 1.
+        scale = np.repeat([.02,.08,.12,20.],[3,3,12,1])
+        diag = np.r_[np.tile(1/scale[:-1]**2,self.n),np.full(self.nf,1/scale[-1]**2)]
         for it in range(iterations):
-            residual, jac = self.residual(z, True)
-            previous = residual @ residual
-            hessian = (jac.T @ jac).tocsc()
-            gradient = jac.T @ residual
+            tight = 35. if probe else max(.22,35.*(.22/35.)**(1.2*it/iterations))
+            r, jac = self.residual(q, f, tight, True)
+            hessian = (jac.T@jac).tocsc()
+            gradient = jac.T@r
+            previous = r@r
+            cost = np.inf
             for retry in range(6):
-                diagonal = np.repeat([damping,.003*damping],[self.npose,self.nforce])
-                delta = spsolve(hessian + sparse.diags(diagonal), -gradient)
+                dx = spsolve(hessian+sparse.diags(damping*diag),-gradient)
                 for step in (1.,.5,.25,.125,.0625):
-                    proposal = z + step*delta
-                    errors = self.residual(proposal)
-                    cost = errors @ errors
+                    candidate = increment(q,step*dx[:self.nq].reshape(-1,18))
+                    if not self.within_speed(candidate):
+                        continue
+                    new_f = f + step*dx[self.nq:]
+                    err = self.residual(candidate,new_f,tight)
+                    cost = err@err
                     if cost < previous:
                         break
                 if cost < previous:
                     break
-                damping *= 8
+                damping *= 16
             if cost >= previous:
-                break
-            z = proposal
-            damping = max(1., damping*.5) if step>=.5 else damping*1.4
+                if tight <= .22 or probe:
+                    break
+                continue
+            q,f = candidate,new_f
+            damping = max(.01,damping*.5) if step>=.5 else damping*1.5
             if it%10==0 or it+1==iterations:
-                print(f'Takeoff fit {it+1}/{iterations}: {cost:.4g}',flush=True)
-        return z[:self.npose].reshape(-1,18)
+                print(f'离地帧 {self.release} 迭代 {it+1}/{iterations} cost={cost:.5g} '
+                      f'最大单足力 {max(f[2::3]):.1f} N',flush=True)
+        return q, f
 
-    def export(self, directory, coefficients):
-        motion = self.motion
-        qpos, qvel, soles = motion.qpos.copy(), motion.qvel.copy(), motion.targets.copy()
-        x = self.pose + (self.maps[0] @ coefficients)*self.scale
-        region = slice(self.start+2,self.end-1)
-        qpos[region] = np.column_stack((x[2:-2,:3],
-                          np.roll(Rotation.from_euler('xyz',x[2:-2,3:6]).as_quat(),1,axis=1),x[2:-2,6:]))
-        for i in range(self.start+1,self.end):
-            left, right = np.empty(18), np.empty(18)
-            mj.mj_differentiatePos(self.model,left,self.dt,qpos[i],qpos[i-1])
-            mj.mj_differentiatePos(self.model,right,self.dt,qpos[i],qpos[i+1])
-            qvel[i] = (right-left)/2
-            self.data.qpos[:] = qpos[i]
-            mj.mj_kinematics(self.model,self.data)
-            soles[i] = self.data.geom_xpos[self.plant.feet]
-            soles[i,:,2] -= self.plant.radii
-        stance = np.abs(soles[:,:,2])<=.0001
-        np.savez_compressed(directory/'motion.npz',qpos=qpos,qvel=qvel,target_feet=soles,stance=stance,
-                            times=motion.times,fps=motion.fps,joint_names=JOINTS)
-        takeoff, landing = main_flight(~stance.any(axis=1), motion.times,
-                                        np.mean(motion.metadata['flight_interval_seconds']))
-        meta = {k:motion.metadata[k] for k in ('format','model_sha256','source','cycle_delta_yaw_rad',
-                                                'duration_seconds','joint_cycle_gap_rad','fps')}
-        meta.update(purpose='takeoff_refinement',parent_reference=motion.path.parent.name,
-                    parent_motion_sha256=hashlib.sha256(motion.path.read_bytes()).hexdigest(),
-                    fit_interval_seconds=motion.times[[self.start,self.end]].tolist(),
-                    flight_interval_seconds=motion.times[[takeoff,landing]].tolist(),
-                    airborne_phases=[dict(first_frame=takeoff,last_frame=landing)],
-                    continuous_dynamics_passed=False)
-        (directory/'clip.json').write_text(json.dumps(meta,indent=2)+'\n')
-        return Motion(directory/'motion.npz')
+    def arrays(self, q):
+        v,_,_,_ = self.states(q,False)
+        qp = np.vstack([q,q[0]])
+        qp[-1,:3] = self.turn.apply(q[0,:3])+self.translation
+        qp[-1,3:7] = np.roll((self.turn*Rotation.from_quat(np.roll(q[0,3:7],-1))).as_quat(),1)
+        qv = np.vstack([v,v[0]])
+        qv[-1,:3] = self.turn.apply(v[0,:3])
+        feet = []
+        for pose in qp:
+            self.plant.data.qpos[:] = pose
+            mj.mj_fwdPosition(self.plant.model,self.plant.data)
+            feet.append(self.plant.bottom())
+        return qp, qv, np.array(feet)
 
 
-def audit_takeoff(motion, plant, comparison_window=None):
-    """Independent inverse dynamics using only actual MuJoCo foot/ground intersections."""
-    from .build_model import OUTPUT
-    from .check_dynamics import required_force
+def check_force_trace(motion, forces):
+    """Validate the same force history throughout the cycle, without reallocating it."""
+    plant = JumpRetarget.motor_plant()
+    m,d = plant.model,plant.data
+    n = len(motion.times)-1
+    stance = supporting(motion.targets[:-1,:,2])
+    if forces.shape != (n,4,3) or not np.isfinite(forces).all():
+        raise ValueError('足底力矩阵形状或数值无效')
+    if (np.any(forces[~stance]) or np.any(forces[:,:,2]<0) or
+            np.any(np.linalg.norm(forces[:,:,:2],axis=2)>plant.mu*forces[:,:,2]+1e-8)):
+        raise ValueError('足底力不满足接触几何或摩擦锥约束')
+    speed = np.empty_like(forces)
+    poses = np.vstack([motion.qpos,motion.sample(motion.duration+1/motion.fps)[0]])
+    demand = np.empty((n,m.nv))
+    for k in range(1,n+1):
+        row = required_force(m,d,poses,k,1/motion.fps)
+        for leg,g in enumerate(plant.feet):
+            point = d.geom_xpos[g].copy()
+            point[2] -= plant.radii[leg]
+            mj.mj_jac(m,d,plant.jac,None,point,m.geom_bodyid[g])
+            load = forces[k%n,leg]
+            row -= plant.jac.T @ (motion.delta_R.apply(load) if k==n else load)
+            speed[k%n,leg] = plant.jac @ d.qvel
+        row[6:] += m.dof_frictionloss[6:]*np.sign(d.qvel[6:])
+        demand[k%n] = row
+    tol = .01*plant.weight*np.repeat([1.,motion.qpos[0,2]],3)
+    normal = forces[:,:,2]
+    slip = np.linalg.norm(speed[:,:,:2],axis=2)
+    previous = np.roll(forces,1,axis=0)
+    previous[0] = motion.delta_R.inv().apply(forces[-1])
+    joint = motion.qpos[:,7:]
+    angle_error = max(0., (plant.bounds[:,0]-joint).max(), (joint-plant.bounds[:,1]).max())
+    return dict(joint_limit_error_rad=float(angle_error), peak_torque_ratio=float(np.max(abs(demand[:,6:])/plant.limits)),
+                base_residual_ratio=float(np.max(abs(demand[:,:6])/tol)),
+                peak_force_step_N=float(np.max(np.linalg.norm(forces-previous,axis=2))),
+                loaded_slip_m_s=float(np.average(slip,weights=normal)),
+                loaded_normal_speed_m_s=float(np.average(abs(speed[:,:,2]),weights=normal)),
+                max_slip_m_s=float(slip[stance].max()))
 
-    rows, tolerance, _ = inspect(motion.path, include_seam=True)
-    model = mj.MjModel.from_xml_path(str(OUTPUT))
-    data = mj.MjData(model)
-    body, ground = model.body('BODY').id, model.geom('ground').id
+
+def audit_jump(motion, clearance_mm):
+    """Rebuild every contact, demand and LP from the exported poses, including the seam."""
+    rows, _, _ = inspect(motion.path, include_seam=True)
     dt = 1/motion.fps
-    geometry_air, contacts, nonfoot, vertical_velocity = [], [], [], []
-    com_jac = np.empty((3,model.nv))
-    sole_ids = set(plant.feet.tolist())
-    for pose, velocity in zip(motion.qpos, motion.qvel):
-        data.qpos[:], data.qvel[:] = pose, velocity
-        mj.mj_forward(model,data)
-        touching = {c.geom2 if c.geom1==ground else c.geom1 for c in data.contact
-                    if ground in (c.geom1,c.geom2) and c.dist<=0}
-        contacts.append(sorted(touching & sole_ids))
-        geometry_air.append(not touching)
-        nonfoot.append(bool(touching - sole_ids))
-        mj.mj_jacSubtreeCom(model,data,com_jac,body)
-        vertical_velocity.append(float(com_jac[2] @ velocity))
-    release, landing = main_flight(geometry_air, motion.times, np.mean(motion.metadata['flight_interval_seconds']))
-    begin, end = release-round(.05/dt), release+round(.035/dt)
-    force_z, ratios, failed = [], [], []
-    for k in range(begin,end+1):
-        demand = required_force(model,data,motion.qpos,k,dt)
-        moving = np.abs(data.qvel[6:])>1e-5
-        dry = model.dof_frictionloss[6:]
-        demand[6:] += np.where(moving, dry*np.sign(data.qvel[6:]), 0.)
-        response = force_rays(model,data,contacts[k],ground,False)
-        # Find a bounded actuator witness. During flight the same LP has zero force columns.
-        load = np.r_[np.zeros(response.shape[1]),1.]
-        joint = np.column_stack((response[6:],-plant.limits))
-        base = np.column_stack((response[:6],np.zeros(6)))
-        static = np.where(moving,0.,dry)
-        constraints = np.vstack((base,-base,joint,np.column_stack((-response[6:],-plant.limits))))
-        rhs = np.r_[demand[:6]+tolerance,-demand[:6]+tolerance,demand[6:]+static,-demand[6:]+static]
-        result = linprog(load,A_ub=constraints,b_ub=rhs,
-                         bounds=[(0,None)]*response.shape[1]+[(0,1)],method='highs')
-        if not result.success:
-            if result.status != 2:
-                raise RuntimeError(result.message)
-            failed.append(k)
-            continue
-        ratios.append(float(result.x[-1]))
-        force_z.append(float(response[2] @ result.x[:-1]))
-    v0, v1 = vertical_velocity[begin], vertical_velocity[release]
-    push_samples = release-begin+1
-    impulse = None
-    if not failed:
-        # Integrate sample-centered forces over [begin, release].
-        impulse = float(dt*(sum(force_z[1:push_samples-1]) + .5*(force_z[0]+force_z[push_samples-1])))
-    common = [row for row in rows if comparison_window is not None
-              and comparison_window[0] <= row['t'] <= comparison_window[1]]
-    return dict(full_cycle=dict(Counter(row['status'] for row in rows)),
-                takeoff_s=float(motion.times[release]), landing_s=float(motion.times[landing]),
-                window_s=motion.times[[begin,end]].tolist(), window_samples=end-begin+1,
-                failed_frames=failed, nonfoot_ground_samples=sum(nonfoot[begin:end+1]),
-                takeoff_com_vz_m_s=v1, push_start_com_vz_m_s=v0, support_impulse_Ns=impulse,
-                required_impulse_Ns=plant.mass*(v1-v0-model.opt.gravity[2]*(release-begin)*dt),
-                max_required_motor_ratio=max(ratios,default=None),
-                max_early_air_com_acceleration_error_m_s2=max(
-                    abs(rows[k-1]['com_az']-model.opt.gravity[2]) for k in range(release+1,end+1)),
-                max_joint_speed_ratio=float(np.max(np.abs(motion.qvel[:,6:])/plant.speed)),
-                reference_window_s=comparison_window, reference_window_counts=dict(Counter(row['status'] for row in common)),
-                min_foot_apex_m=float(motion.targets[:,:,2].min(axis=1).max()))
+    release, last_air = main_flight(np.array([not r['support'] for r in rows]),
+                                    motion.times[1:], np.mean(motion.metadata['flight_interval_seconds']))
+    release += 1
+    impact = last_air+2
+    mass, gravity = rows[0]['mass'], rows[0]['gravity']
+    weight = -mass*gravity
+    z = np.array([r['root_force'][2] for r in rows])
+    window = round(.050/dt)
+    if window < 4 or release <= window or impact+window > len(rows):
+        raise ValueError('需要完整的起跳前和落地后 50 ms 支撑窗口')
+    report = dict(full_cycle=dict(Counter(r['status'] for r in rows)),
+                  speed=speed_audit(motion), nonfoot_frames=[r['frame'] for r in rows if r['nonfoot']],
+                  penetration_frames=[r['frame'] for r in rows if r['penetration']],
+                  cross_leg=measure_cross_leg_gaps(motion.qpos,motion.fps,clearance_mm))
+    with np.load(motion.path,allow_pickle=False) as archive:
+        if 'support_force_xyz_N' in archive:
+            report['trace'] = check_force_trace(motion,archive['support_force_xyz_N'])
+            report['joint_limit_error_rad'] = report['trace'].pop('joint_limit_error_rad')
+        elif motion.metadata.get('purpose')=='single_jump_cycle_refinement':
+            raise ValueError('全周期精修的足底力记录缺失')
+    for name, start, stop in [('takeoff',release-window,release),('landing',impact,impact+window)]:
+        group = rows[start-1:stop-1]
+        # Trapezoidal support impulse, compared to the independently evaluated
+        # change in COM momentum. Integrate right up to the first air sample.
+        a,b = (start,stop) if name=='takeoff' else (start-1,stop-1)
+        force = np.maximum(z[a-1:b],0.)
+        impulse = float((force.sum()-.5*(force[0]+force[-1]))*dt)
+        required = mass*(rows[b-1]['com_vz']-rows[a-1]['com_vz']-gravity*(b-a)*dt)
+        report[name] = dict(time_s=float(motion.times[release if name=='takeoff' else impact]),
+                            failed_frames=[r['frame'] for r in group if r['status']!='ok'],
+                            peak_N=float(force.max()), support_impulse_Ns=impulse, required_impulse_Ns=required,
+                            peak_share=float(force.max()*dt/impulse) if impulse else 1.,
+                            peak_bw=float(force.max()/weight))
+    return report
 
 
-def refine_takeoff(source, directory, iterations, shift_seconds):
+def violations(report):
+    bad = []
+    trace = report.get('trace')
+    if trace and (trace['peak_torque_ratio']>1 or trace['base_residual_ratio']>1):
+        bad.append('整段支撑力与动力学不一致')
+    if report.get('joint_limit_error_rad',0.)>1e-8:
+        bad.append('关节角度越界')
+    if set(report['full_cycle']) != {'ok'}:
+        bad.append('逐帧动力学')
+    if max(report['speed']['node_ratio'],report['speed']['interval_ratio']) > 1+1e-8:
+        bad.append('关节超速')
+    if report['nonfoot_frames'] or report['penetration_frames']:
+        bad.append('非足端触地或足端穿透')
+    if report['cross_leg']['colliding'] or report['cross_leg']['below_parent_clearance']:
+        bad.append('腿间间隙')
+    for phase in ('takeoff','landing'):
+        # Equivalent support time I/F_peak must span at least 10 ms.
+        item = report[phase]
+        if abs(item['support_impulse_Ns']-item['required_impulse_Ns']) > .02*abs(item['required_impulse_Ns']):
+            bad.append(phase+' 动量不一致')
+        if item['support_impulse_Ns'] <= 0 or item['peak_N']*.010 > item['support_impulse_Ns']:
+            bad.append(phase+' 冲量集中')
+    return bad
+
+
+def export(fit, q, f, directory):
+    parent = fit.motion
+    qp, qv, soles = fit.arrays(q)
+    stance = supporting(soles[:,:,2])
+    first,last = main_flight(~stance.any(axis=1),parent.times,fit.anchor)
+    forces = np.zeros((fit.n,12))
+    forces.ravel()[fit.force_ids] = f
+    forces = forces.reshape(-1,4,3)
+    # Project tiny solver residuals into the unilateral cone. Recheck the
+    # resulting forces, including body and motor equations, before publishing.
+    forces[~stance[:-1]] = 0
+    forces[:,:,2] = np.maximum(0.,forces[:,:,2])
+    length = np.maximum(1e-12,np.linalg.norm(forces[:,:,:2],axis=2))
+    forces[:,:,:2] *= np.minimum(1.,fit.plant.mu*forces[:,:,2]/length)[:,:,None]
+    np.savez_compressed(directory/'motion.npz', qpos=qp, qvel=qv, target_feet=soles,
+                        stance=stance, times=parent.times, fps=parent.fps, joint_names=JOINTS,
+                        support_force_xyz_N=forces)
+    meta = {k:parent.metadata[k] for k in ('format','model_sha256','source','cycle_delta_yaw_rad',
+                                          'duration_seconds','joint_cycle_gap_rad','fps')}
+    meta.update(purpose='single_jump_cycle_refinement',parent_reference=parent.path.parent.name,
+                parent_motion_sha256=hashlib.sha256(parent.path.read_bytes()).hexdigest(),
+                flight_interval_seconds=parent.times[[first,last]].tolist(),
+                airborne_phases=[dict(first_frame=first,last_frame=last)],
+                parent_hip_clearance=dict(clearance_mm=fit.clearance),continuous_dynamics_passed=False)
+    (directory/'clip.json').write_text(json.dumps(meta,indent=2)+'\n')
+    return Motion(directory/'motion.npz')
+
+
+def refine_takeoff(source, directory, iterations, shift_seconds=None):
     parent = Motion(source)
     if parent.metadata.get('purpose') != 'single_jump_dynamics_preview':
-        raise ValueError('起跳修正需要已导出的单跳动力学轨迹')
-    fit = TakeoffFit(parent, shift_seconds)
-    candidate = fit.export(directory,fit.solve(iterations))
-    original_flight_start = parent.metadata['flight_interval_seconds'][0]
-    comparison = (original_flight_start-.063, original_flight_start)
-    before, after = (audit_takeoff(clip,fit.plant,comparison) for clip in (parent,candidate))
+        raise ValueError('全周期精修需要单跳动力学预览轨迹')
+    fit = JumpFit(parent)
+    # Search paired event timings. Keep the nominal touchdown for the baseline
+    # and start braking 16 ms sooner for delayed releases.
+    shifts = [shift_seconds] if shift_seconds is not None else [0.,.008,.020,.032]
+    trials = []
+    for release in sorted(set(fit.first+round(t/fit.dt) for t in shifts)):
+        advance = round(.016/fit.dt) if release > fit.first else 0
+        fit.schedule(release,advance)
+        initial = fit.solve(min(iterations,8),probe=True)
+        residual = fit.residual(*initial,35.)
+        trials.append((float(residual@residual), release, advance, initial))
+    _, release, advance, initial = min(trials)
+    fit.schedule(release,advance)
+    q,f = fit.solve(iterations,initial)
+    candidate = export(fit,q,f,directory)
+    after = audit_jump(candidate,fit.clearance)
     print(json.dumps(after,indent=2),flush=True)
-    if (after['failed_frames'] or after['nonfoot_ground_samples'] or after['max_joint_speed_ratio']>1.00001
-            or abs(after['support_impulse_Ns']-after['required_impulse_Ns'])>.02*after['required_impulse_Ns']
-            or after['max_early_air_com_acceleration_error_m_s2']>.2
-            or after['full_cycle'].get('ok',0)<before['full_cycle'].get('ok',0)):
-        raise RuntimeError('候选轨迹未通过起跳复核；不发布结果')
-    clearance = parent.metadata.get('parent_hip_clearance',{}).get('clearance_mm')
-    report = dict(parent=before, optimized=after, solver_iterations=iterations,
-                  release_shift_s=shift_seconds,
+    bad = violations(after)
+    if bad:
+        raise RuntimeError('全周期复核失败，保留原轨迹。未通过项为 '+'、'.join(bad))
+    report = dict(optimized=after, parent=audit_jump(parent,fit.clearance),
+                  release_search=[dict(frame=k,landing_advance_frames=a,cost=s) for s,k,a,_ in trials],
+                  solver_iterations=iterations, release_shift_s=(release-fit.first)*fit.dt,
                   joint_rms_change_deg=float(np.rad2deg(np.sqrt(np.mean(
                       (candidate.qpos[:,7:]-parent.qpos[:,7:])**2)))))
-    if clearance:
-        report['cross_leg_diagnostic'] = measure_cross_leg_gaps(candidate.qpos,candidate.fps,clearance)
     (directory/'audit.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')

@@ -1,0 +1,171 @@
+{
+  "optimized": {
+    "full_cycle": {
+      "ok": 480
+    },
+    "speed": {
+      "node_ratio": 0.9486709872910809,
+      "interval_ratio": 0.955281235195381,
+      "interval_start": 378,
+      "joint": "FR_UP_joint2",
+      "overspeed_intervals": 0
+    },
+    "nonfoot_frames": [],
+    "penetration_frames": [],
+    "cross_leg": {
+      "parent_clearance_mm": 3.0,
+      "hz": 1920.0,
+      "samples": 1920,
+      "minimum_mm": 7.819106747202604,
+      "below_parent_clearance": 0,
+      "colliding": 0,
+      "worst_time_s": 0.74375
+    },
+    "trace": {
+      "peak_torque_ratio": 0.9947248163954244,
+      "base_residual_ratio": 0.011211251084321423,
+      "peak_force_step_N": 88.05839968585654,
+      "loaded_slip_m_s": 0.07313700267484166,
+      "loaded_normal_speed_m_s": 0.005564610396056828,
+      "max_slip_m_s": 1.9289798592780982
+    },
+    "takeoff": {
+      "time_s": 0.51875,
+      "failed_frames": [],
+      "peak_N": 141.4590572247092,
+      "support_impulse_Ns": 2.551119904869814,
+      "required_impulse_Ns": 2.5514030569785673,
+      "peak_share": 0.11552039112531767,
+      "peak_bw": 5.0670042972003575
+    },
+    "landing": {
+      "time_s": 0.7875,
+      "failed_frames": [],
+      "peak_N": 147.7486513464391,
+      "support_impulse_Ns": 5.496549302387238,
+      "required_impulse_Ns": 5.499416937903725,
+      "peak_share": 0.05600053294735205,
+      "peak_bw": 5.292294929470207
+    },
+    "joint_limit_error_rad": 0.0
+  },
+  "parent": {
+    "full_cycle": {
+      "base": 365,
+      "ok": 115
+    },
+    "speed": {
+      "node_ratio": 0.7543323120112364,
+      "interval_ratio": 0.7520778243103815,
+      "interval_start": 417,
+      "joint": "FR_UP_joint2",
+      "overspeed_intervals": 0
+    },
+    "nonfoot_frames": [
+      388,
+      389,
+      390,
+      398,
+      399,
+      400,
+      401,
+      402,
+      403
+    ],
+    "penetration_frames": [
+      233,
+      234,
+      235,
+      236,
+      237,
+      387,
+      388,
+      389,
+      390,
+      391
+    ],
+    "cross_leg": {
+      "parent_clearance_mm": 3.0,
+      "hz": 1920.0,
+      "samples": 1920,
+      "minimum_mm": -3.3666056328380267,
+      "below_parent_clearance": 120,
+      "colliding": 73,
+      "worst_time_s": 0.8666666666666667
+    },
+    "takeoff": {
+      "time_s": 0.49583333333333335,
+      "failed_frames": [
+        214,
+        215,
+        216,
+        217,
+        218,
+        219,
+        220,
+        221,
+        222,
+        223,
+        224,
+        225,
+        226,
+        227,
+        228,
+        229,
+        230,
+        231,
+        232,
+        235,
+        236,
+        237
+      ],
+      "peak_N": 168.09394251570703,
+      "support_impulse_Ns": 1.7834443355156515,
+      "required_impulse_Ns": 1.7837488327090407,
+      "peak_share": 0.19635920594804362,
+      "peak_bw": 6.021054754432946
+    },
+    "landing": {
+      "time_s": 0.80625,
+      "failed_frames": [
+        389,
+        390,
+        391,
+        392,
+        393,
+        394,
+        395,
+        396,
+        397,
+        398,
+        399,
+        400,
+        401,
+        402,
+        403,
+        404,
+        405,
+        406,
+        407,
+        408,
+        409,
+        410
+      ],
+      "peak_N": 95.65267993837354,
+      "support_impulse_Ns": 2.551495879996912,
+      "required_impulse_Ns": 2.5529702660287015,
+      "peak_share": 0.07810179828255079,
+      "peak_bw": 3.4262390107447254
+    }
+  },
+  "release_search": [
+    {
+      "frame": 249,
+      "landing_advance_frames": 8,
+      "cost": 17551.55136662347
+    }
+  ],
+  "solver_iterations": 100,
+  "release_shift_s": 0.020833333333333332,
+  "joint_rms_change_deg": 8.504812006419431
+}
